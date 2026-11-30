@@ -25,7 +25,9 @@
     },
     {
       "SensorType": 2,
-      "name": "MedianSub"
+      "channels": ["bgsub", "median"],
+      "raw_offset": 2931.5,
+      "name": "NetInput"
     },
     {
       "SensorType": 2,

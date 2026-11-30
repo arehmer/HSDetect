@@ -24,7 +24,7 @@ file_in = SCRIPT_DIR / 'models' / MODEL_NAME / 'inf_engine_params.json'
 file_out = SCRIPT_DIR / 'models' / (MODEL_NAME + '_live') / 'inf_engine_params_scaled.json'
 
 #%% Rebuild the inference engine in the correct order
-engine_order = ['PreprocEngAWA', 'ZeroCorners', 'BackgroundSub', 'MedianSub', 'DLEngine', 'YOLO_EnDecode_Engine', 'BoxPoseClassifier']
+engine_order = ['PreprocEngAWA', 'ZeroCorners', 'BackgroundSub', 'NetInput', 'DLEngine', 'YOLO_EnDecode_Engine', 'BoxPoseClassifier']
 
 # %% Make output dir
 dir_out = file_out.parent

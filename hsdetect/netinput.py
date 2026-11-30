@@ -8,7 +8,7 @@ the pipeline:
   * TRAINING   -- video_dataset.build_frame_targets(), once per frame while
                   the tf.data.Dataset is being built.
   * INFERENCE  -- cv.preproc_engines (BackgroundSub stacks the channels,
-                  MedianSub removes the scene level) and
+                  NetInput builds the net input from them) and
                   dl_engines.DLEngine.__call__(), which forms the batch.
 
 Both paths MUST produce identical arrays, which is the only reason this lives
@@ -42,7 +42,7 @@ training recordings it was measured at 2999..3022 dK, but a 15 degC room sits
 near 2880 dK, and a fixed constant calibrated on the former would leave a
 residual DC roughly the size of a whole person in the latter.
 
-Subtracting it is the MedianSub engine's job, so that it happens inside the
+Subtracting it is the NetInput engine's job, so that it happens inside the
 engine chain which the training script and live inference both execute -- there
 is no second code path to keep in sync, and nothing has to be carried in
 metadata. This module only provides the two numpy primitives that engine uses,
@@ -77,7 +77,7 @@ Preserving the mask
 subtract_scene_level() maps exact zeros to exact zeros, so the mask keeps
 meaning the same thing in the subtracted frame. That is also what makes the
 ordering difference above harmless: live, the corners still hold sensor values
-when MedianSub runs and are zeroed by ZeroCorners right afterwards; in the
+when NetInput runs and are zeroed by ZeroCorners right afterwards; in the
 training script they are already zero and are left alone.
 
 The subtraction must happen before anything resamples the frame spatially.
@@ -88,7 +88,7 @@ subtracting the scene level afterwards would turn them into a ring of strongly
 negative values around the mask -- many times the full range of channel 0, i.e.
 exactly the kind of spurious high-contrast edge this is meant to remove. Run on
 already-subtracted values, the same average mixes 0 with values near 0 and
-correctly stays near 0. So MedianSub belongs before ShrinkCenter in the chain.
+correctly stays near 0. So NetInput belongs before ShrinkCenter in the chain.
 
 Consequence: from BackgroundSub onwards the pipeline's frame is float32 when it
 carries two channels. The purely spatial engines downstream must therefore not
@@ -166,9 +166,8 @@ def stack_channels(frame_bgsub: np.ndarray,
     entered background subtraction (channel 1) into one float32 (H, W, 2)
     array.
 
-    Stacking only -- removing channel 1's scene level is MedianSub's job, and
-    happens on whichever representation that engine is handed (channel 1 of
-    this array in the live chain, AnnotatedFrame.image2 in the training one).
+    Stacking only -- building the net input channels from it is NetInput's
+    job.
 
     Returns the background-subtracted frame unchanged -- same array, same
     dtype, including None -- if `frame_raw` is None, so a pipeline or a stored
@@ -204,8 +203,8 @@ def make_net_input(frame: np.ndarray) -> np.ndarray:
         (H, W) or (H, W, 1) -- background-subtracted frame only; returned as
         float32 (H, W, 1), so single-channel models behave exactly as before
         this module existed.
-        (H, W, 2) -- as produced by stack_channels() and corrected by
-        MedianSub. Returned as float32, unchanged otherwise.
+        (H, W, C) -- as produced by NetInput. Returned as float32, unchanged
+        otherwise.
 
     Returns
     -------
@@ -217,7 +216,7 @@ def make_net_input(frame: np.ndarray) -> np.ndarray:
     if x.ndim == 2:
         x = x[..., np.newaxis]
     elif x.ndim != 3:
-        raise ValueError(f'Expected a (H,W), (H,W,1) or (H,W,2) frame, '
+        raise ValueError(f'Expected a (H,W) or (H,W,C) frame, '
                          f'got shape {x.shape}.')
 
     return x

@@ -565,6 +565,10 @@ class InferenceEngine:
                        inference : dict,
                        gt = None):
         
+        bg_engine = self._inference_pipeline.get('BackgroundSub')
+        if bg_engine is None:
+            return
+
         # The background subtraction index needs updating using either the
         # detections inferred by the model or the ground truth annotations
         if gt is not None:
@@ -575,8 +579,7 @@ class InferenceEngine:
     
         update_frame = inference['ZeroCorners']['frame']
     
-        self._inference_pipeline['BackgroundSub'].update_bg(update_frame,
-                                                            update_annotations)
+        bg_engine.update_bg(update_frame, update_annotations)
         
         
         
@@ -671,13 +674,27 @@ class InferenceEngine:
         """Check that the preprocessing chain emits as many channels as the
         model was built for.
 
-        Only BackgroundSub changes the channel count -- it stacks the frame
-        that entered the subtraction as a second channel when its stack_raw
-        flag is set -- so the number is known without running a frame through
-        the pipeline. Without this check a mismatch shows up only once a frame
+        The count follows from NetInput's channels or, without NetInput, from
+        BackgroundSub.stack_raw (2 channels if set), so it is known without
+        running a frame through the pipeline. Also checks that BackgroundSub
+        is there exactly when NetInput needs 'bgsub'. Without this check a mismatch shows up only once a frame
         reaches the model, as a per-frame exception raised inside the first
         convolution and swallowed by whatever is driving the pipeline.
         """
+        bg_engine = self._inference_pipeline.get('BackgroundSub')
+        net_input = self._inference_pipeline.get('NetInput')
+        stack_raw = bool(getattr(bg_engine,'stack_raw',False))
+
+        # BackgroundSub (stacked) exactly when NetInput needs 'bgsub'
+        if net_input is not None:
+            needs_bgsub = 'bgsub' in net_input.channels
+            if needs_bgsub and not stack_raw:
+                raise ValueError("NetInput channel 'bgsub' needs BackgroundSub "
+                                 "with stack_raw = True.")
+            if not needs_bgsub and bg_engine is not None:
+                raise ValueError(f'NetInput channels {net_input.channels} do not '
+                                 f'use BackgroundSub, remove it from the chain.')
+
         dl_engine = self._inference_pipeline.get('DLEngine')
 
         if dl_engine is None:
@@ -688,11 +705,19 @@ class InferenceEngine:
         if model_shape is None:
             return
 
-        bg_engine = self._inference_pipeline.get('BackgroundSub')
-
-        stack_raw = bool(getattr(bg_engine,'stack_raw',False))
-        frame_channels = 2 if stack_raw else 1
         model_channels = model_shape[-1]
+
+        # NetInput sets the channels itself
+        if net_input is not None:
+            if len(net_input.channels) != model_channels:
+                raise ValueError(
+                    f'Channel mismatch between preprocessing and model: '
+                    f'NetInput emits {net_input.channels}, but the model was '
+                    f'built for {model_channels} channel(s) (input_shape '
+                    f'{tuple(model_shape)}).')
+            return
+
+        frame_channels = 2 if stack_raw else 1
 
         if frame_channels != model_channels:
             raise ValueError(
