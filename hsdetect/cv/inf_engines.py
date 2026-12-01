@@ -671,62 +671,39 @@ class InferenceEngine:
                     
         
     def _check_input_channels(self) -> None:
-        """Check that the preprocessing chain emits as many channels as the
-        model was built for.
-
-        The count follows from NetInput's channels or, without NetInput, from
-        BackgroundSub.stack_raw (2 channels if set), so it is known without
-        running a frame through the pipeline. Also checks that BackgroundSub
-        is there exactly when NetInput needs 'bgsub'. Without this check a mismatch shows up only once a frame
-        reaches the model, as a per-frame exception raised inside the first
-        convolution and swallowed by whatever is driving the pipeline.
+        """Check the chain before any frame runs: a DLEngine needs NetInput
+        with as many channels as the model input, and BackgroundSub
+        (stack_raw = True) is there exactly when NetInput uses 'bgsub'.
+        Otherwise a mismatch shows up only as a per-frame exception inside
+        the model.
         """
         bg_engine = self._inference_pipeline.get('BackgroundSub')
         net_input = self._inference_pipeline.get('NetInput')
-        stack_raw = bool(getattr(bg_engine,'stack_raw',False))
-
-        # BackgroundSub (stacked) exactly when NetInput needs 'bgsub'
-        if net_input is not None:
-            needs_bgsub = 'bgsub' in net_input.channels
-            if needs_bgsub and not stack_raw:
-                raise ValueError("NetInput channel 'bgsub' needs BackgroundSub "
-                                 "with stack_raw = True.")
-            if not needs_bgsub and bg_engine is not None:
-                raise ValueError(f'NetInput channels {net_input.channels} do not '
-                                 f'use BackgroundSub, remove it from the chain.')
-
         dl_engine = self._inference_pipeline.get('DLEngine')
 
-        if dl_engine is None:
+        if dl_engine is not None and net_input is None:
+            raise ValueError('DLEngine needs NetInput in the chain.')
+        if net_input is None:
             return
 
-        model_shape = getattr(dl_engine,'input_shape',None)
+        uses_bg = 'bgsub' in net_input.channels
+        if uses_bg and bg_engine is None:
+            raise ValueError("NetInput channel 'bgsub' needs BackgroundSub "
+                             "with stack_raw = True.")
+        if bg_engine is not None and not uses_bg:
+            raise ValueError(f'NetInput channels {net_input.channels} do not '
+                             f'use BackgroundSub, remove it from the chain.')
+        if bg_engine is not None and not bg_engine.stack_raw:
+            raise ValueError('NetInput after BackgroundSub needs '
+                             'stack_raw = True.')
 
-        if model_shape is None:
-            return
-
-        model_channels = model_shape[-1]
-
-        # NetInput sets the channels itself
-        if net_input is not None:
-            if len(net_input.channels) != model_channels:
-                raise ValueError(
-                    f'Channel mismatch between preprocessing and model: '
-                    f'NetInput emits {net_input.channels}, but the model was '
-                    f'built for {model_channels} channel(s) (input_shape '
-                    f'{tuple(model_shape)}).')
-            return
-
-        frame_channels = 2 if stack_raw else 1
-
-        if frame_channels != model_channels:
+        model_shape = getattr(dl_engine, 'input_shape', None)
+        if model_shape is not None and len(net_input.channels) != model_shape[-1]:
             raise ValueError(
-                'Channel mismatch between preprocessing and model: the '
-                f'chain emits {frame_channels} channel(s) '
-                f'(BackgroundSub.stack_raw = {stack_raw}), but the model was '
-                f'built for {model_channels} (input_shape '
-                f'{tuple(model_shape)}). Set stack_raw and the model '
-                'input_shape consistently.')
+                f'Channel mismatch between preprocessing and model: '
+                f'NetInput emits {net_input.channels}, but the model was '
+                f'built for {model_shape[-1]} channel(s) (input_shape '
+                f'{tuple(model_shape)}).')
 
     def _determineIOMapping(self) -> None:
         

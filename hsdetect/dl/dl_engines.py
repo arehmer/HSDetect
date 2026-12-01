@@ -45,7 +45,7 @@ class DLEngine(Engine):
 
         self.SensorType = SensorType
         self.htpa = TPArray(SensorType = SensorType)
-        self.dl_model = attr_dict.pop('dl_model',None)
+        self.dl_model = attr_dict.pop('dl_model')
 
     @property
     def SensorType(self):

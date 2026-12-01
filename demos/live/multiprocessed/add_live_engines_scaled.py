@@ -44,7 +44,8 @@ shrink_engine = build_engine(name = 'ShrinkCenter',
 
 box_rescale_engine = build_engine(name = 'BoxRescale',
                               SensorType = SensorTypes['HTPA160x120DR1_L3K95_0K8'],
-                              factor = scaling_factor)
+                              factor = scaling_factor,
+                              drop_outside = True)
 
 
 # %% Insert shrink_engine parameters before the yolo model and the  

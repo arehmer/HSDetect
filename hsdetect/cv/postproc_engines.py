@@ -24,9 +24,7 @@ IS_ENGINE_MODULE = True
 
 def build_postprocessing_engine(**kwargs):
     name = kwargs.pop('name')
-    if name == 'PostprocEngineNMS':
-        return PostprocEngineNMS(**kwargs)
-    elif name == 'BoxRescale':
+    if name == 'BoxRescale':
         return BoxRescale(**kwargs)
     else:
         raise Exception('Preprocessing Engine ' + name + ' not known!')
@@ -84,39 +82,6 @@ class PostprocEngine(Engine):
         return attr_dict
 
 
-class PostprocEngineNMS(PostprocEngine):
-    
-    name = 'PostprocEngineNMS'
-    
-    def __init__(self,**attr_dict):
-        
-        self.IoU_thresh = attr_dict.pop('IoU_thresh',None)
-        self.filter_nested = attr_dict.pop('filter_nested',None)
-        
-        # Initialize PostprocEng_NMS from OpenCV
-        self.cv_postproc_engine = \
-            cv2.htpa.PostprocEng_NMS(self.IoU_thresh,
-                                     self.filter_nested)
-        
-    def process(self,bbox_pred:cv2.htpa.DataFrame,label:int)->cv2.htpa.DataFrame:
-        '''
-        Applies process() method of Cpp class PostprocEng_NMS
-
-        Parameters
-        ----------
-        bbox_pred : cv.htpa.DataFrame
-            DESCRIPTION.
-
-        Returns
-        -------
-        bbox_pred : cv.htpa.DataFrame
-            DESCRIPTION.
-
-        '''
-        
-        return self.cv_postproc_engine.process(bbox_pred,label)
-
-
 def shrink_geometry(w: int, h: int, factor: float):
     """Geometry realized by shrink_and_center(): the content size is rounded and
     the offset floor-divided, so the per-axis scales differ from `factor` and
@@ -134,10 +99,26 @@ class BoxRescale(PostprocEngine):
     name = 'BoxRescale'
 
     def __init__(self, **attr_dict):
-        self.SensorType = attr_dict['SensorType']          # property, for save()
-        self.factor = attr_dict.pop('factor', 1.0)         # property, for save()
-        self.drop_outside = attr_dict.pop('drop_outside', True)
+        self.SensorType = attr_dict['SensorType']
+        self.factor = attr_dict['factor']
+        self.drop_outside = attr_dict['drop_outside']
         self._tparray = TPArray(SensorType=self.SensorType)
+
+    @property
+    def factor(self):
+        return self._factor
+
+    @factor.setter
+    def factor(self, factor: float):
+        self._factor = float(factor)
+
+    @property
+    def drop_outside(self):
+        return self._drop_outside
+
+    @drop_outside.setter
+    def drop_outside(self, drop_outside: bool):
+        self._drop_outside = bool(drop_outside)
 
     def __call__(self, annotations: pd.DataFrame) -> pd.DataFrame:
         w, h = self._tparray.width, self._tparray.height

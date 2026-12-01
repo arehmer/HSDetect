@@ -73,9 +73,9 @@ class YOLO_EnDecode_Engine(Engine):
                  SensorType : int,
                  yolo_grid_size : tuple | np.ndarray | list,
                  yolo_n_classes : int,
-                 conf_threshold : float = 0.5,
-                 nms_iou_threshold : float = 0.4,
-                 clip_boxes : bool = True):
+                 conf_threshold : float,
+                 nms_iou_threshold : float | None,
+                 clip_boxes : bool):
 
         self.SensorType = SensorType
         self.yolo_grid_size = yolo_grid_size      # (grid_h, grid_w)

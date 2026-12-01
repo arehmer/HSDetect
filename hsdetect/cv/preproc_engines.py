@@ -122,10 +122,10 @@ class PreprocEngAWA(PreprocEngine):
         
         super(PreprocEngAWA,self).__init__(attr_dict['SensorType'])
         
-        self.K = attr_dict.pop('K',None)
-        self.S = attr_dict.pop('S',None)
-        self.a = attr_dict.pop('a',None)
-        self.eps = attr_dict.pop('eps',None)
+        self.K = attr_dict.pop('K')
+        self.S = attr_dict.pop('S')
+        self.a = attr_dict.pop('a')
+        self.eps = attr_dict.pop('eps')
         
         
 
@@ -277,13 +277,13 @@ class BackgroundSub(PreprocEngine):
         
         self.SensorType = SensorType
         
-        self.decay = attr_dict.pop('decay',0)
-        self.thresh_update = attr_dict.pop('thresh_update',1)
-        self.N_init = attr_dict.pop('N_init',1)
+        self.decay = attr_dict.pop('decay')
+        self.thresh_update = attr_dict.pop('thresh_update')
+        self.N_init = attr_dict.pop('N_init')
         self.bg = attr_dict.pop('bg',None)
         self.bg_mask = attr_dict.pop('bg_mask',None)
-        self.box_pad = attr_dict.pop('box_pad',0)
-        self.stack_raw = attr_dict.pop('stack_raw',False)
+        self.box_pad = attr_dict.pop('box_pad')
+        self.stack_raw = attr_dict.pop('stack_raw')
         
         # NOTE: previously `htpa = TPArray(...)` was a local variable and
         # discarded -- update_bg() needs the sensor's (w, h), so this is
@@ -721,7 +721,7 @@ class NetInput(PreprocEngine):
 
     def __init__(self, **attr_dict):
         super().__init__(attr_dict['SensorType'])
-        self.channels = attr_dict.get('channels', ['bgsub', 'median'])
+        self.channels = attr_dict['channels']
         self.raw_offset = attr_dict.get('raw_offset', None)
 
     @property
@@ -928,7 +928,7 @@ class ShrinkCenter(PreprocEngine):
 
     def __init__(self, **attr_dict):
         super().__init__(attr_dict['SensorType'])
-        self.factor = attr_dict.pop('factor', 1.0)
+        self.factor = attr_dict.pop('factor')
 
     @property
     def factor(self):
