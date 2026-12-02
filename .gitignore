@@ -179,3 +179,9 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+
+# Evaluation: models, test videos, annotations and generated results
+EvaluateScripts/Models/
+EvaluateScripts/data/
+EvaluateScripts/dataOnePerson/
+EvaluateScripts/results/

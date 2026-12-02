@@ -9,6 +9,7 @@ Created on Thu Jan 26 09:54:07 2023
 # import pickle as pkl
 # from pathlib import Path
 import cv2
+import numpy as np
 import pandas as pd
 
 from hspy.tparray import TPArray
@@ -26,6 +27,8 @@ def build_postprocessing_engine(**kwargs):
     name = kwargs.pop('name')
     if name == 'BoxRescale':
         return BoxRescale(**kwargs)
+    elif name == 'BgBoxFilter':
+        return BgBoxFilter(**kwargs)
     else:
         raise Exception('Preprocessing Engine ' + name + ' not known!')
 
@@ -144,3 +147,83 @@ class BoxRescale(PostprocEngine):
         annot['w'] = annot['w'] / sx
         annot['h'] = annot['h'] / sy
         return annot
+
+
+class BgBoxFilter(PostprocEngine):
+    """Keeps only detections that match a foreground blob.
+
+    Foreground: |frame - background| >= fg_thresh (dK), dilated by fg_dilate
+    pixels. A box is kept if its IoU with the bounding rectangle of any
+    8-connected foreground blob is >= min_iou. InferenceEngine passes the
+    output of BackgroundSub as second argument (see extra_inputs); without an
+    established background the boxes are returned unchanged.
+    """
+
+    name = 'BgBoxFilter'
+    extra_inputs = ('BackgroundSub',)
+
+    def __init__(self, **attr_dict):
+        self.SensorType = attr_dict['SensorType']
+        self.fg_thresh = attr_dict['fg_thresh']
+        self.fg_dilate = attr_dict['fg_dilate']
+        self.min_iou = attr_dict['min_iou']
+
+    @property
+    def fg_thresh(self):
+        return self._fg_thresh
+
+    @fg_thresh.setter
+    def fg_thresh(self, fg_thresh):
+        self._fg_thresh = float(fg_thresh)
+
+    @property
+    def fg_dilate(self):
+        return self._fg_dilate
+
+    @fg_dilate.setter
+    def fg_dilate(self, fg_dilate):
+        self._fg_dilate = int(fg_dilate)
+
+    @property
+    def min_iou(self):
+        return self._min_iou
+
+    @min_iou.setter
+    def min_iou(self, min_iou):
+        self._min_iou = float(min_iou)
+
+    def blobs(self, bgsub: np.ndarray) -> np.ndarray:
+        """Bounding rectangles (n, 4) x1, y1, x2, y2 of the foreground blobs."""
+        fg = (bgsub >= self.fg_thresh).astype(np.uint8)
+        if self.fg_dilate > 0:
+            size = 2 * self.fg_dilate + 1
+            fg = cv2.dilate(fg, np.ones((size, size), np.uint8))
+        n, _, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
+        x, y, w, h = stats[1:, :4].T.astype(np.float64)
+        return np.stack([x, y, x + w, y + h], axis=1)
+
+    def blob_iou(self, annotations: pd.DataFrame, bg_out: dict):
+        """Per box the highest IoU with a foreground blob rectangle, None
+        without an established background."""
+        frame = None if bg_out is None else bg_out.get('frame')
+        if frame is None:
+            return None
+        bgsub = frame[..., 0] if frame.ndim == 3 else frame
+        boxes = annotations[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float64)
+        blobs = self.blobs(np.asarray(bgsub, dtype=np.float32))
+        if len(boxes) == 0 or len(blobs) == 0:
+            return np.zeros(len(boxes))
+        tl = np.maximum(boxes[:, None, :2], blobs[None, :, :2])
+        br = np.minimum(boxes[:, None, 2:], blobs[None, :, 2:])
+        inter = np.prod(np.clip(br - tl, 0, None), axis=2)
+        area_a = np.prod(boxes[:, 2:] - boxes[:, :2], axis=1)
+        area_b = np.prod(blobs[:, 2:] - blobs[:, :2], axis=1)
+        return (inter / (area_a[:, None] + area_b[None, :] - inter)).max(axis=1)
+
+    def __call__(self, annotations: pd.DataFrame, bg_out: dict = None) -> pd.DataFrame:
+        if len(annotations) == 0:
+            return annotations
+        iou = self.blob_iou(annotations, bg_out)
+        if iou is None:
+            return annotations
+        return annotations.loc[iou >= self.min_iou]

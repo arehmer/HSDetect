@@ -536,10 +536,11 @@ class InferenceEngine:
             # Obtain the input to the engine from self.IOmapping
             engine_input = self.IOmapping[engine_name]
             
-            # Feed the input to the engine, and store the engines output under
-            # its name 
+            # Feed the input (plus the outputs of the engines named in
+            # extra_inputs) to the engine, and store its output under its name
+            extra = [inference[name] for name in getattr(engine, 'extra_inputs', ())]
             try:
-                inference[engine_name] = engine(inference[engine_input])
+                inference[engine_name] = engine(inference[engine_input], *extra)
             except Exception:
                 logger.exception("Engine %s failed", engine_name)
                 raise
@@ -673,26 +674,30 @@ class InferenceEngine:
     def _check_input_channels(self) -> None:
         """Check the chain before any frame runs: a DLEngine needs NetInput
         with as many channels as the model input, and BackgroundSub
-        (stack_raw = True) is there exactly when NetInput uses 'bgsub'.
-        Otherwise a mismatch shows up only as a per-frame exception inside
-        the model.
+        (stack_raw = True) is there exactly when NetInput's 'bgsub' or
+        BgBoxFilter uses it. Otherwise a mismatch shows up only as a
+        per-frame exception inside the model.
         """
         bg_engine = self._inference_pipeline.get('BackgroundSub')
         net_input = self._inference_pipeline.get('NetInput')
+        box_filter = self._inference_pipeline.get('BgBoxFilter')
         dl_engine = self._inference_pipeline.get('DLEngine')
 
+        if box_filter is not None and bg_engine is None:
+            raise ValueError('BgBoxFilter needs BackgroundSub.')
         if dl_engine is not None and net_input is None:
             raise ValueError('DLEngine needs NetInput in the chain.')
         if net_input is None:
             return
 
-        uses_bg = 'bgsub' in net_input.channels
-        if uses_bg and bg_engine is None:
+        uses_bg = 'bgsub' in net_input.channels or box_filter is not None
+        if 'bgsub' in net_input.channels and bg_engine is None:
             raise ValueError("NetInput channel 'bgsub' needs BackgroundSub "
                              "with stack_raw = True.")
         if bg_engine is not None and not uses_bg:
             raise ValueError(f'NetInput channels {net_input.channels} do not '
-                             f'use BackgroundSub, remove it from the chain.')
+                             f'use BackgroundSub and there is no BgBoxFilter, '
+                             f'remove it from the chain.')
         if bg_engine is not None and not bg_engine.stack_raw:
             raise ValueError('NetInput after BackgroundSub needs '
                              'stack_raw = True.')
