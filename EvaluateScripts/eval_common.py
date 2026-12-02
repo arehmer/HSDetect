@@ -12,7 +12,7 @@ from hsdetect.cv.inf_engines import InferenceEngine
 from hsdetect.engine_io import find_engine_params_file, load_engine_params
 
 HERE = Path(__file__).resolve().parent
-MODEL_DIR = HERE / 'Models'
+MODEL_DIR = HERE / 'DetectionModels'
 FREE_CORES = 2             # cores left free when models run in parallel
 
 warnings.filterwarnings('ignore', message='Background not established')

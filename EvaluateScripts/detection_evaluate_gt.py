@@ -24,7 +24,7 @@ DATA_DIR = HERE / 'data'
 IOU_THRESHOLD = 0.5        # min IoU between detection and GT box for a match
 SAVE_ERROR_FRAMES = True
 ERROR_SCALE = 4            # error image size = frame size * ERROR_SCALE
-OUT_DIR = HERE / 'results'   # <stem>.csv, <stem>_*.png, FailedImages/
+OUT_DIR = HERE / 'DetectionResults'   # <stem>.csv, <stem>_*.png, FailedImages/
 OUT_STEM = 'detection_evaluate_gt'
 
 

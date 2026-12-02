@@ -18,7 +18,7 @@ from eval_common import (HERE, decoder_conf, list_models, load_video, map_models
 VIDEO_DIR = HERE / 'dataOnePerson'
 VIDEO_GLOB = '*_bg.h5'     # one person in every frame
 N_BACKGROUND = 30          # first frames show only the background, not evaluated
-OUT_CSV = VIDEO_DIR / 'detection_compare_models.csv'   # charts: <stem>.png, <stem>_all_videos.png
+OUT_CSV = HERE / 'DetectionResults' / 'detection_compare_models.csv'   # charts: <stem>.png, <stem>_all_videos.png
 
 
 def summarize(counts: np.ndarray, max_conf: np.ndarray) -> dict:
@@ -115,6 +115,7 @@ def evaluate_model(model: Path) -> list:
 def main():
     rows = [r for model_rows in map_models(evaluate_model, list_models()) for r in model_rows]
     table = pd.DataFrame(rows)
+    OUT_CSV.parent.mkdir(exist_ok=True)
     table.to_csv(OUT_CSV, index=False)
     png = OUT_CSV.with_suffix('.png')
     plot(table, png)
