@@ -193,8 +193,9 @@ class BgBoxFilter(PostprocEngine):
         self._min_iou = float(min_iou)
 
     def blobs(self, bgsub: np.ndarray) -> np.ndarray:
-        """Bounding rectangles (n, 4) x1, y1, x2, y2 of the foreground blobs."""
-        fg = (bgsub >= self.fg_thresh).astype(np.uint8)
+        """Bounding rectangles (n, 4) x1, y1, x2, y2 of the foreground blobs
+        of the signed frame - background."""
+        fg = (np.abs(bgsub) >= self.fg_thresh).astype(np.uint8)
         if self.fg_dilate > 0:
             size = 2 * self.fg_dilate + 1
             fg = cv2.dilate(fg, np.ones((size, size), np.uint8))

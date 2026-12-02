@@ -507,8 +507,8 @@ class BackgroundSub(PreprocEngine):
     # ---- Step 2: background subtraction (network input) ----------------
 
     def subtract(self, current_frame: np.ndarray) -> np.ndarray:
-        """Produce the background-subtracted frame that gets fed to the
-        detector: I0 - B. This is the actual model input.
+        """Background-subtracted frame I0 - B as int16 (signed, clipped to
+        the int16 range), None until the background is established.
         """
         
         # Check input type
@@ -525,11 +525,8 @@ class BackgroundSub(PreprocEngine):
             warnings.warn(f'Background not established, returning {None}')
             return None
         
-        # Subtract
         frame_bgsub = current_frame.astype(np.float32) - self.bg
-        
-        # Return
-        return abs(frame_bgsub).astype(np.uint16)
+        return np.clip(frame_bgsub, -32768, 32767).astype(np.int16)
     
     
     def reset(self):
@@ -604,7 +601,7 @@ class BackgroundSub(PreprocEngine):
         # None. Handle that gracefully
         if backsub_frame is None:
             backsub_frame = np.zeros((self.htpa.height,self.htpa.width),
-                                     np.uint16)
+                                     np.int16)
             frame_cp.metadata = {}
             frame_cp.metadata['no_cv'] = True
         else:
@@ -705,7 +702,7 @@ class BackgroundSub(PreprocEngine):
 
 class NetInput(PreprocEngine):
     """Builds the detector input from the frame of BackgroundSub with
-    stack_raw=True (channel 0 |frame - background|, channel 1 frame) or,
+    stack_raw=True (channel 0 frame - background, channel 1 frame) or,
     without 'bgsub' in channels, from the (H, W) frame of ZeroCorners.
 
     channels: model input channels in order, any of
