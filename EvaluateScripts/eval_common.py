@@ -64,11 +64,19 @@ def load_video(path: Path):
         return f['frames'][:], f['frame_index'][:]
 
 
+def _decoder(model_dir: Path) -> dict:
+    params = load_engine_params(find_engine_params_file(model_dir))
+    return [e for e in params['engines'] if e['name'] == 'YOLO_EnDecode_Engine'][0]
+
+
 def decoder_conf(model_dir: Path) -> float:
     """conf_threshold of the model's YOLO_EnDecode_Engine."""
-    params = load_engine_params(find_engine_params_file(model_dir))
-    dec = [e for e in params['engines'] if e['name'] == 'YOLO_EnDecode_Engine']
-    return float(dec[0]['conf_threshold'])
+    return float(_decoder(model_dir)['conf_threshold'])
+
+
+def decoder_grid(model_dir: Path) -> tuple:
+    """(grid_h, grid_w) of the model's YOLO_EnDecode_Engine."""
+    return tuple(int(v) for v in _decoder(model_dir)['yolo_grid_size'])
 
 
 def model_label(name: str, conf: float) -> str:
@@ -82,15 +90,18 @@ def input_channels(model_dir: Path) -> list:
     return list(net[0]['channels']) if net else ['input']
 
 
-def _boxes(df, cols=('xtl', 'ytl', 'xbr', 'ybr', 'conf')) -> np.ndarray:
+BOX_COLS = ('xtl', 'ytl', 'xbr', 'ybr', 'conf', 'cell_y', 'cell_x', 'anchor_idx')
+
+
+def _boxes(df, cols=BOX_COLS) -> np.ndarray:
     return df[list(cols)].to_numpy(float) if len(df) else np.zeros((0, len(cols)))
 
 
 def iter_pipeline(model_dir: Path, frames, index):
-    """Yields (frame_index, detections (n, 5) of x1, y1, x2, y2, conf,
-    network input (H, W, C), outside mask (H, W) or None, rejected (m, 6) of
-    x1, y1, x2, y2, conf, blob IoU) per frame. Rejected are the decoder boxes
-    BgBoxFilter removed (none without BgBoxFilter).
+    """Yields (frame_index, detections (n, 8) of x1, y1, x2, y2, conf,
+    cell_y, cell_x, anchor, network input (H, W, C), outside mask (H, W) or
+    None, rejected (m, 9): the same columns plus blob IoU) per frame. Rejected
+    are the decoder boxes BgBoxFilter removed (none without BgBoxFilter).
     frame_index is the last 'idx' in the chain (temporal filters delay it).
     Frames for which any engine yields None (e.g. background not yet
     established) and repeated indices (filter warm-up) are skipped. The last
@@ -111,19 +122,19 @@ def iter_pipeline(model_dir: Path, frames, index):
         det = out[output]
         net = out.get('NetInput', stages[-1])['frame']
         mask = out['ZeroCorners']['frame'] == 0 if 'ZeroCorners' in out else None
-        rejected = np.zeros((0, 6))
+        rejected = np.zeros((0, len(BOX_COLS) + 1))
         if 'BgBoxFilter' in out:
             dec = out['YOLO_EnDecode_Engine']
             removed = dec.loc[~dec.index.isin(det.index)].copy()
             if len(removed):
                 removed['blob_iou'] = engine['BgBoxFilter'].blob_iou(removed,
                                                                      out['BackgroundSub'])
-                rejected = _boxes(removed, ('xtl', 'ytl', 'xbr', 'ybr', 'conf', 'blob_iou'))
+                rejected = _boxes(removed, BOX_COLS + ('blob_iou',))
         yield idx, _boxes(det), net if net.ndim == 3 else net[..., None], mask, rejected
 
 
 def run_pipeline(model_dir: Path, frames, index) -> dict:
-    """Detections {frame_index: (n, 5)}, see iter_pipeline."""
+    """Detections {frame_index: (n, 8)}, see iter_pipeline."""
     return {k: det for k, det, *_ in iter_pipeline(model_dir, frames, index)}
 
 
