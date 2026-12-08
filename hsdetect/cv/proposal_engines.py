@@ -7,7 +7,6 @@ Created on Fri May 24 10:11:20 2024
 
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 
 import hsdetect
 # from hsdetect.cv import cpp_wrapper

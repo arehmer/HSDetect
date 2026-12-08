@@ -7,7 +7,6 @@ Created on Thu Apr 27 16:07:59 2023
 
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
 from pathlib import Path
 
 import cv2
