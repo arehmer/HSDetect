@@ -28,7 +28,8 @@ NDARRAY_KEY = 'ndarray'
 
 # Parameters engines expect as tuple. JSON has only lists, so they are
 # converted back when reading.
-TUPLE_KEYS = ('yolo_grid_size', 'frame_size')
+TUPLE_KEYS = ('yolo_grid_size', 'frame_size', 'dw_size', 'winSize',
+              'min_size', 'max_size', 'pix_shift')
 
 
 def _walk_dicts(obj):
