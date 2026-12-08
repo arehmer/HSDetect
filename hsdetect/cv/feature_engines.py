@@ -8,7 +8,6 @@ Created on Wed Jan  4 16:17:19 2023
 import cv2
 import numpy as np
 
-from hspytools.tparray import TPArray
 import pandas as pd
 
 from .misc import pd_to_cv2_htpa_DataFrame, pd_to_cv2_htpa_row_detect

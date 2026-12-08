@@ -9,8 +9,8 @@ from threading import Thread, Condition
 from queue import Queue
 import time
 
-from hspytools.ipc.threads_base import RWThread, RWThread_R1
-from hspytools.tparray import TPArray
+from hspy.ipc.threads_base import RWThread, RWThread_R1
+from hspy.tparray import TPArray
 from hsdetect.cv.tracktors import Tracktor
 from hsdetect.cv.detectors import Detector
 

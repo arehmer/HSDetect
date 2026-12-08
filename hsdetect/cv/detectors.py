@@ -6,14 +6,9 @@ import matplotlib.pyplot as plt
 
 # from sklearn.model_selection import cross_val_score
 
-# from hspytools.tparray import TPArray
-
 from collections import defaultdict
 
-
-from hspytools.cv.seg import OtsuSeg
-
-from hsdetect.cv.misc import IoU 
+from hsdetect.cv.misc import IoU
 from . import misc
 
 
