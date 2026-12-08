@@ -28,7 +28,6 @@ from hsdetect.cv.proposal_engines import ProposalEngine,build_proposal_engine, B
 from hsdetect.cv.feature_engines import FeatureEngine,build_feature_engine
 from hsdetect.cv.classifier_engine import ClassifierEngine,build_classifier_engine
 
-from hsdetect.annot.annot import AnnotatedFrame,AnnotatedVideo
 
 from hsdetect import Engine
 
@@ -111,8 +110,6 @@ class Detector(Engine):
             return self._process_frame(frame = data['frame'],
                                        idx = data['idx'],
                                        **kwargs)
-        elif isinstance(data,AnnotatedVideo):
-            return self._process_avideo(data,**kwargs)
         else:
             raise NotImplementedError()
     
@@ -187,7 +184,7 @@ class SubDetector(Detector):
             raise Exception('Classifier engine not recognized.')
             
     
-    def process(self, video:AnnotatedVideo()):
+    def process(self, data, **kwargs):
         raise NotImplementedError('Subdetector has no process method!')
 
     
@@ -301,16 +298,11 @@ class OneScaleDetector(Detector):
                     
         # Name index "id" for compatiblity with all other classes
         det.index.rename('id',inplace=True)
-        
-        # Create an AnnotatedFrame from the detection result
-        annot_frame =  AnnotatedFrame(index = idx,
-                                      image = frame_pre,
-                                      annotations = det)
-        
+
         # Prepare dictionary for return
         return_dict = {'frame_pre':frame_pre,
                        'idx_pre':None,
-                       'annot_frame':  annot_frame}
+                       'detections': det}
         
         # Add background to return dict if BackSub is applied
         if isinstance(self.proposal_engine, hsdetect.cv.proposal_engines.BackSub):
@@ -325,49 +317,16 @@ class OneScaleDetector(Detector):
             if update_bg:
                 # Use the given annotations background updating
                 if use_gt:
-                    detections = frame.annotations
+                    detections = gt_annot
                 # Use the predictions for background updating
                 else:
-                    detections = return_dict['annot_frame'].annotations
+                    detections = return_dict['detections']
                     
                 self.proposal_engine.update_bg(return_dict['frame_pre'],
                                                detections)
         
         return return_dict   
             
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            raise TypeError('video is not type AnnotatedVideo')
-                     
-        # Initialize list to store video with detection results in
-        annotated_frames = []
-
-        for frame in video:
-            
-            # Get frame and index
-            img = frame.image
-            img = img.astype(np.uint16)
-
-            idx = frame.index
-            
-            # Call process_frame() on frame
-            return_dict = \
-                self._process_frame(img,
-                                    idx,
-                                    frame.annotations,
-                                    **kwargs)
-            
-            # Append returned AnnotatedFrame 
-            annotated_frames.append(return_dict['annot_frame'])
-            
-
-            
-        # In the end return an annotated video
-        return AnnotatedVideo(frames = annotated_frames)
 
 
 # class Detector():

@@ -9,7 +9,6 @@ import pandas as pd
 from typing import List
 import matplotlib.pyplot as plt
 
-from hsdetect.annot.annot import RoI
 from . import misc
 
 from hsdetect import Engine

@@ -170,9 +170,8 @@ def stack_channels(frame_bgsub: np.ndarray,
     job.
 
     Returns the background-subtracted frame unchanged -- same array, same
-    dtype, including None -- if `frame_raw` is None, so a pipeline or a stored
-    AnnotatedVideo that carries no raw channel keeps producing single-channel
-    input exactly as before.
+    dtype, including None -- if `frame_raw` is None, so a pipeline that
+    carries no raw channel produces single-channel input.
     """
     if frame_raw is None or frame_bgsub is None:
         return frame_bgsub

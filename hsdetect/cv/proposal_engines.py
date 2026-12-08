@@ -11,7 +11,6 @@ import matplotlib.pyplot as plt
 
 import hsdetect
 # from hsdetect.cv import cpp_wrapper
-from hsdetect.annot.annot import AnnotatedFrame, AnnotatedVideo
 from hspy.tparray import TPArray
 from hsdetect.cv import misc
 import cv2
@@ -118,8 +117,6 @@ class ProposalEngine(Engine):
             return self._process_frame(frame = data['frame'],
                                        idx = data['idx'],
                                        **kwargs)
-        elif isinstance(data,AnnotatedVideo):
-            return self._process_avideo(data,**kwargs)
         else:
             raise NotImplementedError()
                 
@@ -138,16 +135,11 @@ class ProposalEngine(Engine):
         
         # Name index "id" for compatiblity with all other classes
         prop.index.rename('id',inplace=True)
-        
-        # Create an AnnotatedFrame from the detection result
-        annot_frame =  AnnotatedFrame(index = idx,
-                                      image = frame,
-                                      annotations = prop)
-        
+
         # Prepare dictionary for return
         return_dict = {'frame':frame,
                        'idx_pre':None,
-                       'annot_frame':  annot_frame}
+                       'detections': prop}
         
         if isinstance(self, hsdetect.cv.proposal_engines.BackSub):
             return_dict['bg'] = \
@@ -160,57 +152,6 @@ class ProposalEngine(Engine):
         return return_dict  
     
     
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            raise TypeError('video is not type AnnotatedVideo')
-
-        # Get keyword arguments
-        update_bg = kwargs.pop('update_bg',True)
-        use_gt = kwargs.pop('use_gt',True)
-        
-        # Initialize list to store video with detection results in
-        annotated_frames = []
-
-        for frame in video:
-            
-            # Get frame and index
-            img = frame.image
-            img = img.astype(np.uint16)
-
-            idx = frame.index
-            
-            # Call process_frame() on frame
-            return_dict = \
-                self._process_frame(img,idx)
-            
-            
-            # Append returned AnnotatedFrame 
-            annotated_frames.append(return_dict['annot_frame'])
-            
-            # Update the background using the current frame and its ground-
-            # truth annotations
-            if isinstance(self, hsdetect.cv.proposal_engines.BackSub):
-                if update_bg:
-                    # Use the given annotations background updating
-                    if use_gt:
-                        detections = frame.annotations
-                    # Use the proposals for background updating
-                    else:
-                        detections = return_dict['annot_frame'].annotations
-                        
-                    self.update_bg(img,
-                                   detections)
-        
-        # Reset memory components (if any) of proposal engine before
-        # processing next video
-        self.reset()       
-                
-        # In the end return an annotated video
-        return AnnotatedVideo(frames = annotated_frames)   
         
     def has_bbox_regression(self):
         if self.cv_proposal_engine.has_bbox_regression():
@@ -805,14 +746,18 @@ class BackSub(ProposalEngineBBoxRegression):
         
 
     def compile_initial_background_avg(self,
-                                       avideo : AnnotatedVideo) -> (np.ndarray,np.ndarray):
+                                       frames : list,
+                                       annotations : list) -> (np.ndarray,np.ndarray):
+        """Average background from frames (list of np.ndarray) and their
+        annotations (list of pd.DataFrame with xtl, ytl, xbr, ybr), ignoring
+        the annotated boxes."""
         
         
         
         EXPAND_PX = 2
-        first_frame = avideo.frames[0].image.astype(np.float64).copy()
+        first_frame = frames[0].astype(np.float64).copy()
         H, W = first_frame.shape[:2]
-        first_annot = avideo.frames[0].annotations
+        first_annot = annotations[0]
         
         if not first_annot.empty:
             boxes = first_annot[["xtl", "ytl", "xbr", "ybr"]].copy()
@@ -833,9 +778,8 @@ class BackSub(ProposalEngineBBoxRegression):
         accumulator = np.where(nan_mask, np.nan, first_frame)   # (H, W, C)
         count = np.where(nan_mask, 0.0, 1.0)                    # (H, W)
     
-        for aframe in avideo.frames:
-            frame = aframe.image.astype(np.float64)
-            annot = aframe.annotations
+        for frame, annot in zip(frames, annotations):
+            frame = frame.astype(np.float64)
             if not annot.empty:
                 boxes = annot[["xtl", "ytl", "xbr", "ybr"]].copy()
                 boxes["xtl"] = (boxes["xtl"] - EXPAND_PX).clip(lower=0)

@@ -16,7 +16,6 @@ import hsdetect
 from hsdetect.cv.detectors import Detector,build_detector
 from hsdetect.cv.trackers import Tracker,build_tracker
 from . import misc
-from hsdetect.annot.annot import AnnotatedFrame, AnnotatedVideo
 # from hsod.misc.annot import AnnotatedFrame, AnnotatedVideo
 
 from hsdetect import Engine
@@ -173,8 +172,6 @@ class Tracktor(Engine):
             return self._process_frame(frame = data['frame'],
                                        idx = data['idx'],
                                        **kwargs)
-        elif isinstance(data,AnnotatedVideo):
-            return self._process_avideo(data,**kwargs)
         else:
             raise NotImplementedError()
             
@@ -199,16 +196,11 @@ class Tracktor(Engine):
                     
         # Name index "id" for compatiblity with all other classes
         det.index.rename('id',inplace=True)
-        
-        # Create an AnnotatedFrame from the detection result
-        annot_frame =  AnnotatedFrame(index = idx,
-                                      image = frame_pre,
-                                      annotations = det)
-        
+
         # Prepare dictionary for return
         return_dict = {'frame_pre':frame_pre,
                        'idx_pre':None,
-                       'annot_frame':  annot_frame}
+                       'detections': det}
         
         # Add background to return dict if BackSub is applied
         proposal_engine = self.detector.proposal_engine
@@ -229,43 +221,13 @@ class Tracktor(Engine):
                     detections = gt_annot
                 # Use the predictions for background updating
                 else:
-                    detections = return_dict['annot_frame'].annotations
+                    detections = return_dict['detections']
                     
                 proposal_engine.update_bg(return_dict['frame_pre'],
                                           detections)
         
         return return_dict 
             
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            # raise TypeError('video is not type AnnotatedVideo')
-            pass
-
-        # Initialize list to store video with detection results in
-        annotated_frames = []
-
-        for frame in video:
-            
-            # Get frame and index
-            img = frame.image
-            img = img.astype(np.uint16)
-
-            idx = frame.index
-                        
-            return_dict = self._process_frame(img,
-                                              idx,
-                                              gt_annot = frame.annotations,
-                                              **kwargs)
-            
-            # Append returned AnnotatedFrame 
-            annotated_frames.append(return_dict['annot_frame'])
-                       
-        # In the end return an annotated video
-        return AnnotatedVideo(frames = annotated_frames)
         
       
     def save(self):

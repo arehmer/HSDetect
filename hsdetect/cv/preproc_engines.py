@@ -9,11 +9,9 @@ Created on Thu Jan 26 09:54:07 2023
 
 import numpy as np
 import cv2
-import copy 
-import pandas as pd 
+import pandas as pd
 import warnings
 
-from hsdetect.annot.annot import AnnotatedVideo, AnnotatedFrame
 from hsdetect.netinput import (stack_channels,
                               estimate_scene_level,
                               subtract_scene_level)
@@ -108,8 +106,6 @@ class PreprocEngine(Engine):
             return self._process_frame(frame = data['frame'],
                                        idx = data['idx'],
                                        **kwargs)
-        elif isinstance(data,AnnotatedVideo):
-            return self._process_avideo(data,**kwargs)
         else:
             raise NotImplementedError()
         
@@ -185,50 +181,6 @@ class PreprocEngAWA(PreprocEngine):
                 
         return return_dict
     
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            raise TypeError('video is not type AnnotatedVideo')
-
-        # Initialize list to store video with detection results in
-        filt_frames = {}
-
-        for frame in video:
-            
-            # Get frame and index
-            img = frame.image
-            img = img.astype(np.uint16)
-
-            idx = frame.index
-            
-            # Call process_frame() on frame
-            return_dict = self._process_frame(img,
-                                              idx)
-            
-            # Add annotated frame to dictionary by using index of processed
-            # image as key. this will overwrite existing entries and keep 
-            # every entry at its original position
-            filt_frames[return_dict['idx']] = return_dict['frame']
-                        
-        # After processing a whole video, reset the internal filter buffer
-        # by creating the C++ object completely new
-        self.reset()
-        
-        # Create a new AnnotatedVideo with the filtered frames (and the 
-        # annotations of the original AnnotatedVideo)
-        filtered_aframes = []
-        for idx,np_frame in filt_frames.items():
-            aframe = AnnotatedFrame(idx,
-                                    np_frame,
-                                    video[idx].annotations)
-            
-            filtered_aframes.append(aframe)
-        
-        # In the end return an annotated video
-        return AnnotatedVideo(filtered_aframes)
     
 
     
@@ -380,10 +332,6 @@ class BackgroundSub(PreprocEngine):
             return self._process_frame(frame = data['frame'],
                                        idx = data['idx'],
                                        **kwargs)
-        if isinstance(data,AnnotatedVideo):
-            return self._process_avideo(data,**kwargs)
-        elif isinstance(data,AnnotatedFrame):
-            return self._process_aframe(data,**kwargs)
         else:
             raise NotImplementedError()
 
@@ -582,104 +530,8 @@ class BackgroundSub(PreprocEngine):
                 
         return return_dict
         
-    def _process_aframe(self,
-                       frame : AnnotatedFrame,
-                       **kwargs : dict) -> dict:
-        
-        # Copy given AnnotatedFrame to not change original
-        frame_cp = copy.deepcopy(frame)
-        
-        # Get image from AnnotatedFrame
-        frame_img = frame_cp.image
-        
-        if not frame_img.dtype is np.uint16:
-            frame_img = frame_img.astype(np.uint16)
-        
-        backsub_frame = self.subtract(frame_img)
-        
-        # If the background has not been established yet, subtract() returns
-        # None. Handle that gracefully
-        if backsub_frame is None:
-            backsub_frame = np.zeros((self.htpa.height,self.htpa.width),
-                                     np.int16)
-            frame_cp.metadata = {}
-            frame_cp.metadata['no_cv'] = True
-        else:
-            frame_cp.metadata = {}
-            frame_cp.metadata['no_cv'] = False
-        
-        frame_cp.image = backsub_frame
-        
-        # Carry the frame that entered the subtraction as a second image, to be
-        # used as the detector's second input channel. Kept SEPARATE from
-        # .image (rather than stacked, as the live path does above) so that
-        # .image stays 2-D and to_png(), play(), frames_as_pdDataFrame() and
-        # AnnotatedVideoPlayer keep working on the stored video. Gated by
-        # stack_raw exactly like the live path above: with it off the stored
-        # video carries no raw channel, and build_frame_targets() keeps
-        # building single-channel input from it.
-        if self.stack_raw:
-            frame_cp.image2 = frame_img
-        
-        # Prepare dictionary for return
-        return_dict = {'bg' : self.bg,
-                       'bg_mask' : self.bg_mask,
-                       'annot_frame': frame_cp}
-        
-        return return_dict  
     
     
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            raise TypeError('video is not type AnnotatedVideo')
-
-        # Get keyword arguments
-        use_gt = kwargs.pop('use_gt',True)
-        
-        # # Copy the original video. Returned video will contain background-
-        # # subracted images 
-        # video_copy = copy.deepcopy(video)        
-        
-        # Initialize list to store video with detection results in
-        bg_sub_frames = []
-
-        for frame in video:
-            
-            # Call process_frame() on frame
-            return_dict = \
-                self._process_aframe(frame)
-            
-            # Append returned AnnotatedFrame 
-            bg_sub_frames.append(return_dict['annot_frame'])
-            
-            # Use the given (ground truth) annotations for background updating
-            if use_gt:
-                detections = return_dict['annot_frame'].annotations
-            # Use the proposals for background updating
-            else:
-                ValueError('Set "use_gt=True" to use annotations of ' +\
-                           'AnnotatedVideo for background updating.')
-                
-            self.update_bg(frame.image,
-                           detections)
-            
-        # Reset memory components of BackgroundEngine, otherwise background and
-        # background mask will carry over to next video
-        self.reset()
-        
-        # Deepcopy the original video to carry-over metadata to the background
-        # subtracted video as well
-        video_bg = copy.deepcopy(video)
-        
-        # Replace only the frames with the background subtracted frames
-        video_bg.frames = bg_sub_frames
-        
-        # In the end return an annotated video
-        return video_bg
 
 # def shrink_and_center(img: np.ndarray, factor: float) -> np.ndarray:
 #     if not 0 < factor < 1:
@@ -843,50 +695,6 @@ class ZeroCorners(PreprocEngine):
                 
         return return_dict
     
-    def _process_avideo(self,
-                        video:AnnotatedVideo,
-                        **kwargs):
-        
-        # Check if inputs have proper type
-        if not isinstance(video,AnnotatedVideo):
-            raise TypeError('video is not type AnnotatedVideo')
-
-        # Initialize list to store video with detection results in
-        zeroed_frames = {}
-
-        for frame in video:
-            
-            # Get frame and index
-            img = frame.image
-            img = img.astype(np.uint16)
-
-            idx = frame.index
-            
-            # Call process_frame() on frame
-            return_dict = self._process_frame(img,
-                                              idx)
-            
-            # Add annotated frame to dictionary by using index of processed
-            # image as key. this will overwrite existing entries and keep 
-            # every entry at its original position
-            zeroed_frames[return_dict['idx']] = return_dict['frame']
-                        
-        # After processing a whole video, reset the internal filter buffer
-        # by creating the C++ object completely new
-        self.reset()
-        
-        # Create a new AnnotatedVideo with the filtered frames (and the 
-        # annotations of the original AnnotatedVideo)
-        zeroed_aframes = []
-        for idx,np_frame in zeroed_frames.items():
-            aframe = AnnotatedFrame(idx,
-                                    np_frame,
-                                    video[idx].annotations)
-            
-            zeroed_aframes.append(aframe)
-        
-        # In the end return an annotated video
-        return AnnotatedVideo(zeroed_aframes)
         
         
     def reset(self):
@@ -944,10 +752,6 @@ class ShrinkCenter(PreprocEngine):
         return_dict['idx'] = idx
         return return_dict
 
-    def _process_avideo(self, video, **kwargs):
-        raise NotImplementedError('ShrinkCenter is inference-only -- applying it '
-                                  'to training data re-introduces the scale '
-                                  'mismatch it exists to correct.')
         
 
     

@@ -1,29 +1,10 @@
 """
-inference.py
+Inference pipeline: background subtraction -> network (ONNX) -> decode ->
+background update. Call .step(frame) once per incoming frame.
 
-Constructs the missing inference-side pipeline: background subtraction ->
-network (ONNX) -> decode -> background update, wired together so the SAME
-per-frame step works for:
-
-  1. Live/streaming data: call .step(frame) once per incoming raw frame.
-  2. A whole AnnotatedVideo: .process_video(video) loops .step() over
-     every frame in order, exactly as if they'd arrived live.
-
-Background update convention at inference time
-------------------------------------------------
-During TRAINING, background.py's update_bg() is fed GROUND-TRUTH boxes
-(see Section 3.2 of Vandersteegen et al., and how BackgroundModel.
-_process_avideo() was originally sketched with a use_gt flag). At
-INFERENCE time there is no ground truth -- so update_bg() is fed the
-model's OWN decoded detections from that same step instead. This is a
-self-referential loop: each frame's background is updated using what the
-model just predicted, then that updated background is used to
-background-subtract the NEXT incoming frame.
-
-This module does not compute detection accuracy metrics (F1/AP against
-ground truth, matching the paper's Table 1) -- it only produces
-detections. See the note at the bottom of the accompanying explanation
-for how that would build on top of this.
+Without ground truth, update_bg() is fed the model's own decoded detections
+of the same step; the updated background is then used to background-subtract
+the next frame.
 """
 
 from typing import List, Optional, Tuple
@@ -36,12 +17,6 @@ import re
 import sys
 from pathlib import Path
 
-
-try:
-    from ..misc.annot import AnnotatedVideo, AnnotatedFrame
-except:
-    from hsdetect.annot.annot import AnnotatedVideo, AnnotatedFrame
-    
 from hsdetect import build_engine, Engine
 
 logger = logging.getLogger(__name__)
@@ -407,43 +382,10 @@ class InferenceEngine:
 
         return matches[0]
 
-    def __call__(self, data, frame_idx = None, conf_min = 0.9, **kwargs):
-
-        # Check type of passed data
-        if isinstance(data,AnnotatedVideo):
-            
-            video_res = {}
-            
-            for aframe in data:
-                frame = aframe.image
-                frame_idx = aframe.index
-                
-                inf_res = self.step(frame,
-                                    frame_idx)
-                
-                frame = inf_res['ZeroCorners']['frame']
-                idx = inf_res['PreprocEngAWA']['idx']
-                df_annot = inf_res['YOLO_EnDecode_Engine']
-                if len(df_annot)!=0:
-                    df_annot = df_annot.loc[df_annot['conf'] >= conf_min]
-                
-                video_res[idx] = (frame,df_annot)
-            
-            # Convert to AnnotatedVideo
-            aframes = []
-            for idx, res in video_res.items():
-                aframe = AnnotatedFrame(idx,res[0],res[1])
-                aframes.append(aframe)
-                
-            avideo = AnnotatedVideo()
-            avideo.from_AnnotatedFrames(frames=aframes)
-            return avideo
-        
-        else:
-            frame = data
-            return self.step(frame,
-                             frame_idx,
-                             **kwargs)
+    def __call__(self, frame, frame_idx = None, **kwargs):
+        return self.step(frame,
+                         frame_idx,
+                         **kwargs)
         
         
     # def process(self,data,**kwargs):
@@ -585,65 +527,6 @@ class InferenceEngine:
         
         
     
-    def _process_avideo(self,
-                        avideo : AnnotatedVideo,
-                        **kwargs) -> AnnotatedVideo:
-        """
-        Function for processing an AnnotatedVideo.
-
-        Parameters
-        ----------
-        video : AnnotatedVideo
-            DESCRIPTION.
-        **kwargs : TYPE
-            DESCRIPTION.
-
-        Returns
-        -------
-        AnnotatedVideo
-            DESCRIPTION.
-
-        """
-        
-        gt_update = kwargs.pop('gt_update',False)
-        
-        # List for storing results for each frame
-        frame_results = []
-        
-        # Loop over whole video
-        for aframe in avideo:
-            
-            # Get frame
-            frame = aframe.image
-            
-            # Get annotations
-            if gt_update:
-                gt = aframe.annotations
-            else:
-                gt = None
-            
-            
-            # Pass frame to inference pipeline via step()
-            inference_result = self.step(frame,
-                                         gt = gt)
-            
-            # The final result is the output of the last engine
-            last_engine_name = list(self._inference_pipeline.keys())[-1]
-            frame_result = inference_result[last_engine_name]
-            
-            # Build an AnnotatedFrame from the last result
-            frame_results.append(frame_result)
-            
-        # Put the result together to an AnnotatedVideo. Some filters are acausal,
-        # therefore check index of each frame, keep only the latest result
-        # for every frame if multiple exist.
-        avideo_dict = {}
-        for result in frame_results:
-            avideo_dict[result['idx']] = AnnotatedFrame(result['idx'],
-                                                        result['frame'],
-                                                        result.pop('annotations',None))
-        
-        return AnnotatedVideo(list(avideo_dict.values()))
             
             
             

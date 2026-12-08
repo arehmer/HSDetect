@@ -26,11 +26,6 @@ import warnings
 
 from hspy.tparray import TPArray
 
-try:
-    from hsod.misc.annot import AnnotatedVideo, AnnotatedFrame
-except:
-    from hsdetect.annot.annot import AnnotatedVideo, AnnotatedFrame
-
 import matplotlib.pyplot as plt
 
 import numpy as np
