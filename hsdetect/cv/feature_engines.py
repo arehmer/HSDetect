@@ -34,10 +34,6 @@ def build_feature_engine(**kwargs):
         return FeatureEngineEnsemble(**kwargs)
     elif name == 'FeatEngHOG':
         return FeatEngHOG(**kwargs)
-    elif name == 'FeatEngAnnot':
-        return FeatEngAnnot(**kwargs)
-    elif name == 'FeatEngDetWinIoU':
-        return FeatEngDetWinIoU(**kwargs)
     elif name == 'FeatEngHist':
         return FeatEngHist(**kwargs)
     elif name == 'FeatEngStat':
@@ -434,100 +430,6 @@ class FeatEngHOG(FeatureEngine):
                                                      self.signedGradient,
                                                      self.n_padding)
 
-class FeatEngAnnot(FeatureEngine):
-    
-    name = 'FeatEngAnnot'
-    
-    def __init__(self,**attr_dict):
-        
-        # Call constructor of parent class
-        super(FeatEngAnnot, self).__init__(attr_dict['SensorType']) 
-        
-        self.xtl = attr_dict.pop('xtl',False)   
-        self.ytl = attr_dict.pop('ytl',False)   
-        self.xbr = attr_dict.pop('xbr',False)   
-        self.ybr = attr_dict.pop('ybr',False)   
-        self.w = attr_dict.pop('w',False)   
-        self.h = attr_dict.pop('h',False)   
-        
-        # Initialize FeatEngAnnot from OpenCV
-        self.initialize_cpp_instance()
-        
-    @property
-    def xtl(self):
-        return self._xtl
-    @xtl.setter
-    def xtl(self,xtl:bool):
-        self._xtl = xtl
-
-    @property
-    def ytl(self):
-        return self._ytl
-    @ytl.setter
-    def ytl(self,ytl:bool):
-        self._ytl = ytl
-        
-    @property
-    def xbr(self):
-        return self._xbr
-    @xbr.setter
-    def xbr(self,xbr:bool):
-        self._xbr = xbr
-        
-    @property
-    def ybr(self):
-        return self._ybr
-    @ybr.setter
-    def ybr(self,ybr:bool):
-        self._ybr = ybr
-        
-    @property
-    def w(self):
-        return self._w
-    @w.setter
-    def w(self,w:bool):
-        self._w = w
-       
-    @property
-    def h(self):
-        return self._w
-    @h.setter
-    def h(self,h:bool):
-        self._h = h
-        
-    def initialize_cpp_instance(self):
-        
-        self.cv_feature_engine = cv2.htpa.FeatEngAnnot(self.xtl,
-                                                       self.ytl,
-                                                       self.xbr,
-                                                       self.ybr,
-                                                       self.w,
-                                                       self.h)
-class FeatEngDetWinIoU(FeatureEngine):
-    
-    name = 'FeatEngDetWinIoU'
-    
-    def __init__(self,**attr_dict):
-        
-        # Call constructor of parent class
-        super(FeatEngDetWinIoU, self).__init__(attr_dict['SensorType']) 
-        
-        self.DetWinSize = attr_dict.pop('DetWinSize',(0,0))
-        
-        # Initialize FeatEngDetWinIoU from OpenCV
-        self.initialize_cpp_instance()
-        
-    @property
-    def DetWinSize(self):
-        return self._DetWinSize
-    @DetWinSize.setter
-    def DetWinSize(self,DetWinSize:tuple):
-        self._DetWinSize = DetWinSize
-        
-    def initialize_cpp_instance(self):
-        
-        self.cv_feature_engine = cv2.htpa.FeatEngDetWinIoU(self.DetWinSize)        
-        
 class FeatEngHist(FeatureEngine):
     
     name = 'FeatEngHist'
@@ -663,4 +565,4 @@ class FeatEngStat(FeatureEngine):
                                                       pcenter = self.pcenter,
                                                       peccentr = self.peccentr,
                                                       pelong = self.pelong,
-                                                      piso = self.piso)  
+                                                      piso = self.piso)

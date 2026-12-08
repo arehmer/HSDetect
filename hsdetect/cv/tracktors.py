@@ -26,12 +26,8 @@ IS_ENGINE_MODULE = True
 
 def build_tracktor(**kwargs):
     name = kwargs.pop('name')
-    if name == 'HSv00':
-        return HSv00(**kwargs)
     if name == 'HSv01':
         return HSv01(**kwargs)
-    if name == 'DummyTracktor':
-        return DummyTracktor(**kwargs)
 
 import ast       
 def get_classes():
@@ -310,140 +306,6 @@ class Tracktor(Engine):
 
         
 
-class HSv00(Tracktor):
-    
-    name = 'HSv00'
-    
-    def __init__(self,**attr_dict):
-        
-        super(HSv00,self).__init__(attr_dict['SensorType'])
-        
-        self.detector = attr_dict.pop('detector',None)
-        self.tracker = attr_dict.pop('tracker',None)
-        self.s_active = attr_dict.pop('s_active',0)                             # minimal score an active track needs to have to not get a strike
-        self.s_init = attr_dict.pop('s_init',0.5)                               # minimal score a detection needs to have to initialize a track
-        self.IoU_active = attr_dict.pop('IoU_active',0.7)                       # minimal IoU between a new detection and an active track to be considered corresponding
-        self.IoU_init = attr_dict.pop('IoU_init',0.1)                           # maximal IoU between a new detection and any active track for the detection to consitute a new track
-        self.strikes_lim = attr_dict.pop('strikes_lim',30)                      # maximal number of strikes (detections below score_lim_active) in a row before track is deleted
-        self.score_lim_del = attr_dict.pop('score_lim_del',-1.5)                # If any track gets a score below this value, it is instantly deleted whatever the number of strikes
-        self.alpha = attr_dict.pop('alpha',2)                                   #  Weight for pixels in blocks in qmodel that are outside the mask from 0, ..., 10
-        
-        self.initialize_cpp_instance()
-        
-    def initialize_cpp_instance(self):
-        
-        self.cv_tracktor = cv2.htpa.HSv00(self.detector.cv_detector,
-                                          self.tracker.cv_tracker,
-                                          self.s_active,
-                                          self.s_init,
-                                          self.IoU_active,
-                                          self.IoU_init,
-                                          self.strikes_lim,
-                                          self.score_lim_del,
-                                          self.alpha)
-  
-    
-    
-    @property
-    def detector(self):
-        return self._detector
-    @detector.setter
-    def detector(self,detector):
-        if detector is None:
-            self._preproc_engine = None
-        elif isinstance(detector, dict):
-            self._detector = build_detector(**detector)
-        elif isinstance(detector,Detector):
-            self._detector = detector
-        else:
-            Exception('Detector not recognized.')
-    
-    @property
-    def tracker(self):
-        return self._tracker
-    @tracker.setter
-    def tracker(self,tracker):
-        if tracker is None:
-            self._tracker = None
-        elif isinstance(tracker, dict):
-            self._tracker = build_tracker(**tracker)
-        elif isinstance(tracker,Tracker):
-            self._tracker = tracker
-        else:
-            Exception('Detector not recognized.')
-    
-    @property
-    def s_active(self):
-        return self._s_active
-    @s_active.setter
-    def s_active(self,s_active):
-        self._s_active = s_active
-        
-    @property
-    def s_init(self):
-        return self._s_init
-    @s_init.setter
-    def s_init(self,s_init):
-        self._s_init = s_init
-    
-    @property
-    def IoU_active(self):
-        return self._IoU_active
-    @IoU_active.setter
-    def IoU_active(self,IoU_active):
-        self._IoU_active = IoU_active
-    
-    @property
-    def IoU_init(self):
-        return self._IoU_init
-    @IoU_init.setter
-    def IoU_init(self,IoU_init):
-        self._IoU_init = IoU_init
-    
-    @property
-    def strikes_lim(self):
-        return self._strikes_lim
-    @strikes_lim.setter
-    def strikes_lim(self,strikes_lim):
-        self._strikes_lim = strikes_lim
-        
-    @property
-    def score_lim_del(self):
-        return self._score_lim_del
-    @score_lim_del.setter
-    def score_lim_del(self,score_lim_del):
-        self._score_lim_del = score_lim_del
-    
-    @property
-    def alpha(self):
-        return self._alpha
-    @alpha.setter
-    def alpha(self,alpha):
-        self._alpha = alpha
-
-    def save_json(self,path:Path):
-        """
-        Saves the dictionary containing all the attributes of the Tracktor as a
-        JSON file.
-
-        Parameters
-        ----------
-        path : Path
-            Absolute path including file-name of the JSON file.
-
-        Returns
-        -------
-        None.
-
-        """
-        
-        attr_dict = self.save()
-        
-        with open(path, 'w') as fp:
-            json.dump(attr_dict, fp)
-            
-        return None
-
 class HSv01(Tracktor):
     
     name = 'HSv01'
@@ -596,33 +458,3 @@ class HSv01(Tracktor):
             json.dump(attr_dict, fp)
             
         return None
-
-
-    
-class DummyTracktor(Tracktor):
-    
-    name = 'DummyTracktor'
-    
-    
-    @property
-    def detector(self):
-        return self._detector
-    @detector.setter
-    def detector(self,detector):
-        if detector is None:
-            self._preproc_engine = None
-        elif isinstance(detector, dict):
-            self._detector = build_detector(**detector)
-        elif isinstance(detector,Detector):
-            self._detector = detector
-        else:
-            Exception('Detector not recognized.')
-    
-    
-    def __init__(self,**attr_dict):
-        
-        
-        self.detector = attr_dict.pop('detector',None)
-
-        self.cv_tracktor = cv2.htpa.DummyTracktor(self.detector.cv_MultiScaleDetector)
-        
