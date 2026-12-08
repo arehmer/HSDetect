@@ -18,12 +18,10 @@ Supported models (the "type" key of a model dict):
                                 CalibratedClassifierCV(SVC(kernel='rbf'),
                                 method='sigmoid', ensemble=False))
 
-Writing a file (write_box_pose_classifier_json, used by the training code)
-needs scikit-learn; reading and prediction need only numpy.
+Reading and prediction need only numpy.
 """
 
 import json
-from pathlib import Path
 
 import numpy as np
 
@@ -159,107 +157,6 @@ def model_from_dict(d: dict):
         raise ValueError(f"Unknown model type {d.get('type')!r}; known: "
                          f"{list(_MODEL_TYPES)}") from None
     return cls(**{k: v for k, v in d.items() if k not in ('type', 'description')})
-
-
-# ---------------------------------------------------------------------------
-# Export from scikit-learn, for the training code
-# ---------------------------------------------------------------------------
-
-def model_to_dict(est) -> dict:
-    """Fitted scikit-learn estimator -> model dict, see module docstring."""
-    from sklearn.ensemble import HistGradientBoostingClassifier
-    from sklearn.pipeline import Pipeline
-    from sklearn.preprocessing import StandardScaler
-    from sklearn.calibration import CalibratedClassifierCV
-    from sklearn.svm import SVC
-
-    if isinstance(est, HistGradientBoostingClassifier):
-        if len(est.classes_) != 2 or est.n_trees_per_iteration_ != 1:
-            raise ValueError('Only binary HistGradientBoostingClassifiers are supported.')
-        trees = []
-        for (predictor,) in est._predictors:
-            n = predictor.nodes
-            if n['is_categorical'].any():
-                raise ValueError('Categorical splits are not supported.')
-            trees.append({'feature': n['feature_idx'].astype(int),
-                          'threshold': n['num_threshold'].astype(float),
-                          'missing_left': n['missing_go_to_left'].astype(bool),
-                          'left': n['left'].astype(int),
-                          'right': n['right'].astype(int),
-                          'is_leaf': n['is_leaf'].astype(bool),
-                          'value': n['value'].astype(float)})
-        return GradientBoostedTrees(
-            classes=est.classes_, n_features=est.n_features_in_,
-            baseline=np.asarray(est._baseline_prediction).ravel()[0],
-            trees=trees).to_dict()
-
-    if isinstance(est, Pipeline) and len(est.steps) == 2 and \
-        isinstance(est.steps[0][1], StandardScaler) and \
-        isinstance(est.steps[1][1], CalibratedClassifierCV):
-
-        scaler, calibrated = est.steps[0][1], est.steps[1][1]
-        if len(calibrated.calibrated_classifiers_) != 1 or \
-            calibrated.calibrated_classifiers_[0].method != 'sigmoid':
-            raise ValueError('Only CalibratedClassifierCV with ensemble=False '
-                             'and method="sigmoid" is supported.')
-        cc = calibrated.calibrated_classifiers_[0]
-        svc = cc.estimator
-        if not (isinstance(svc, SVC) and svc.kernel == 'rbf') or \
-            len(svc.classes_) != 2:
-            raise ValueError('Only a binary SVC with kernel="rbf" is supported.')
-        if not np.array_equal(svc.classes_, calibrated.classes_):
-            raise ValueError('Calibrator and SVC disagree on the classes.')
-
-        mean = scaler.mean_ if scaler.with_mean else np.zeros(scaler.n_features_in_)
-        scale = scaler.scale_ if scaler.with_std else np.ones(scaler.n_features_in_)
-        return RBFSVMSigmoidCalibrated(
-            classes=calibrated.classes_, scaler_mean=mean, scaler_scale=scale,
-            gamma=svc._gamma, support_vectors=svc.support_vectors_,
-            dual_coef=svc.dual_coef_[0], intercept=svc.intercept_[0],
-            calibration_a=cc.calibrators[0].a_,
-            calibration_b=cc.calibrators[0].b_).to_dict()
-
-    raise TypeError(f'Cannot export {type(est).__name__} to JSON.')
-
-
-def write_box_pose_classifier_json(file, estimator, threshold: float,
-                                   features: list, frame_size: tuple,
-                                   positive_label: str = 'lying',
-                                   model_name: str = '',
-                                   metadata: dict = None) -> None:
-    """
-    Write a trained scikit-learn classifier and its settings as a
-    BoxPoseClassifier JSON file, e.g. at the end of the training code.
-
-    estimator      : fitted scikit-learn model, see model_to_dict()
-    threshold      : P(positive) >= threshold means positive_label
-    features       : feature names, in the order the model was trained with
-    frame_size     : (width, height) of the frames the boxes come from
-    metadata       : optional, e.g. scores and training sequences
-    """
-    import platform
-    import sklearn
-    from hsdetect.engine_io import json_dumps
-
-    params = estimator.get_params(deep=False)
-    data = {'format': BOX_POSE_CLASSIFIER_FORMAT,
-            'name': 'BoxPoseClassifier',
-            'model_name': model_name,
-            'features': [str(f) for f in features],
-            'frame_size': [int(v) for v in frame_size],
-            'positive_label': positive_label,
-            'threshold': float(threshold),
-            'versions': {'python': platform.python_version(),
-                         'numpy': np.__version__,
-                         'sklearn': sklearn.__version__},
-            'metadata': metadata or {},
-            'trained_with': {
-                'class': f'{type(estimator).__module__}.{type(estimator).__qualname__}',
-                'params': {k: v for k, v in params.items()
-                           if v is None or isinstance(v, (bool, int, float, str))}},
-            'model': model_to_dict(estimator)}
-
-    Path(file).write_text(json_dumps(data) + '\n', encoding='utf-8')
 
 
 def read_box_pose_classifier_json(file) -> dict:

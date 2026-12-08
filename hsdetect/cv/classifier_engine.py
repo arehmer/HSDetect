@@ -95,34 +95,17 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         None.
 
         """
-        # Attributes relevant for cpp instance (inference)
         self.decision_boundary = kwargs.pop('decision_boundary',0)
         self.n_class = kwargs.pop('n_class',2)
         self.n_feature = kwargs.pop('n_feature',0)
         self.coef = kwargs.pop('coef',np.array([]))
         self.intercept = kwargs.pop('intercept',np.array([]))
         self.label = kwargs.pop('label',np.array([0,1]))
-        
-        # Attributes relevant for python instance (training)
-        self.dual = kwargs.pop('dual','auto')
-        self.max_iter = kwargs.pop('max_iter',10000)
-        self.class_weight = kwargs.pop('class_weight','balanced')
-        self.C = kwargs.pop('C',1)
-        self.verbose = kwargs.pop('verbose',0)
-        self.classes = kwargs.pop('classes',np.array([]))
-        self.n_features_in_ = kwargs.pop('n_features_in_',0)
-        
-                
-        # In any case initialize the python svm 
-        self.initialize_py_instance(**kwargs)
-        
-        # Check if the python svm is fitted, if so, initialize the Cpp 
-        # implementation using these parameters
-        from sklearn.utils.validation import _is_fitted   # imported here: sklearn only when used
-        if _is_fitted(self.svm_py) == True:
+
+        # Without coefficients there is nothing to classify with
+        if len(self.coef) != 0:
             self.initialize_cpp_instance()
-            
-    
+
         return None
     
     @property
@@ -165,109 +148,15 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         return self._label  
     @label.setter
     def label(self,label:np.ndarray):
-        self._label = np.asarray(label,dtype=int).flatten()        
-
-    @property
-    def dual(self):
-        return self._dual
-    @dual.setter
-    def dual(self,dual:str):
-        self._dual = str(dual)
-
-    @property
-    def max_iter(self):
-        return self._max_iter  
-    @max_iter.setter
-    def max_iter(self,max_iter:int):
-        self._max_iter = int(max_iter)
-
-    @property
-    def class_weight(self):
-        return self._class_weight
-    @class_weight.setter
-    def class_weight(self,class_weight:np.ndarray|str):
-        if isinstance(class_weight, np.ndarray):
-            self._class_weight = np.asarray(class_weight,dtype=np.float32).flatten()   
-        elif isinstance(class_weight, str):
-            self._class_weight = str(class_weight)
-        else:
-            raise TypeError('class_weight must be np.ndarray or str')
- 
-    @property
-    def C(self):
-        return self._C
-    @C.setter
-    def C(self,C:float):
-        self._C = float(C)   
-
-    @property
-    def verbose(self):
-        return self._verbose
-    @verbose.setter
-    def verbose(self,verbose:int):
-        self._verbose = int(verbose)        
-        
-    @property
-    def classes(self):
-        return self._classes
-    @classes.setter
-    def classes(self,classes:np.ndarray):
-        self._classes = np.asarray(classes,dtype=int).flatten()  
-        
-    @property
-    def n_features_in_(self):
-        return self._n_features_in_
-    @n_features_in_.setter
-    def n_features_in_(self,n_features_in_:int):
-        self._n_features_in_ = int(n_features_in_) 
-        
-
-    def initialize_py_instance(self,**kwargs):
-        
-        from sklearn.svm import LinearSVC   # imported here: sklearn only when used
-        new_svm_py = LinearSVC(dual=self.dual,
-                               max_iter = self.max_iter,
-                               class_weight = self.class_weight,
-                               C = self.C,
-                               verbose = self.verbose)
-        
-        if len(self.coef) != 0:
-            new_svm_py.coef_ = self.coef
-            new_svm_py.intercept_ = self.intercept
-            new_svm_py.classes_ = self.classes
-            new_svm_py.n_features_in_ = self.n_features_in_
-
-        self.svm_py =  kwargs.pop('svm_py',new_svm_py)
+        self._label = np.asarray(label,dtype=int).flatten()
 
     def initialize_cpp_instance(self):
-        # Initialize a Cpp svm with the same parameters as the fitted 
-        # svm_py
         self.cv_classifier_engine = cv2.htpa.ClassEngLinSVM(self.decision_boundary,
                                                             self.n_class,
                                                             self.n_feature,
                                                             self.coef,
                                                             self.intercept.item(),
                                                             self.label)
-
-    
-    def fit(self,X,y, w = None):
-        
-        if w is None:
-            w = np.ones(y.shape)
-        
-        # Fit the python svm
-        self.svm_py.fit(X,y,w)
-        
-        # Set attributes needed for Cpp instance initialization
-        self.n_class = len(self.svm_py.classes_.flatten())
-        self.n_feature = self.svm_py.n_features_in_
-        self.coef = self.svm_py.coef_.flatten().astype(np.float32)
-        self.intercept = self.svm_py.intercept_.flatten().astype(np.float32)
-        
-        # Initialize a Cpp svm with the same parameters
-        self.initialize_cpp_instance()
-        
-        return self.svm_py.score(X,y)
 
     def predict(self,
                 X:np.ndarray,
@@ -304,9 +193,7 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         else:
             bboxes_cpp = bboxes
         
-        # If already fitted, use the Cpp implementation to predict label and scores
-        from sklearn.utils.validation import _is_fitted   # imported here: sklearn only when used
-        if _is_fitted(self.svm_py) == True:
+        if hasattr(self, 'cv_classifier_engine'):
             bboxes_pred_cpp  = self.cv_classifier_engine.process(X,bboxes_cpp)
             bboxes_pred = cv2_to_pd_DataFrame(bboxes_pred_cpp)
             return bboxes_pred

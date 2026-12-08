@@ -336,46 +336,6 @@ class ProposalEngineEnsemble(ProposalEngine):
                 
         return engine_proposals
 
-    def train_bbox_regression(self,proposals:dict):
-        """
-        Calls the train_bbox_regression() method of the engines within the
-        ensembles
-
-        Parameters
-        ----------
-        proposals : TYPE
-            DESCRIPTION.
-
-        Returns
-        -------
-        None.
-
-        """
-        
-        # Create a list with all engines
-        engines = [self.engine1,
-                   self.engine2,
-                   self.engine3,
-                   self.engine4,
-                   self.engine5]
-        
-        # Create a dictionary to store individual results
-        engine_scores = {}
-               
-        
-        for eng,e in zip(engines,range(len(engines))):
-            
-            if eng is not None:
-                
-                score = eng.train_bbox_regression(proposals[e])
-                
-                engine_scores[e] = score
-                
-            else:
-                
-                engine_scores[e] = None
-        
-        return engine_scores
     
     
     def save(self):
@@ -425,18 +385,10 @@ class ProposalEngineBBoxRegression(ProposalEngine):
                                                            **attr_dict)
         
         # Initialize class member variables
-        self.bbox_IoU_lim = attr_dict.pop('bbox_IoU_lim',0.6)
         self.bbox_coef = \
             attr_dict.pop('bbox_coef',np.zeros((16,),np.float32)).flatten()
         self.bbox_inter = \
             attr_dict.pop('bbox_inter',np.zeros((4,),np.float32)).flatten()
-
-    @property
-    def bbox_IoU_lim(self):
-        return self._bbox_IoU_lim
-    @bbox_IoU_lim.setter
-    def bbox_IoU_lim(self,bbox_IoU_lim:int):
-        self._bbox_IoU_lim = bbox_IoU_lim
 
     @property
     def bbox_coef(self):
@@ -459,47 +411,6 @@ class ProposalEngineBBoxRegression(ProposalEngine):
         
         self.initialize_cpp_instance()
 
-    def train_bbox_regression(self,bboxes:pd.DataFrame):
-        
-        # Copy original dataframe to avoid changing it
-        bboxes = bboxes.copy()
-        
-        # First, throw out all proposals below a certain IoU with a ground
-        # truth box, i.e. we are neither interested nor capable to correct
-        # proposals wich have nothing to do with the ground truth
-        bboxes = bboxes.loc[bboxes['IoU_max'] > self.bbox_IoU_lim]
-        
-        # Next calculate the normalized offsets        
-        bboxes['t_xtl'] = bboxes['d_xtl'] / bboxes['w']
-        bboxes['t_ytl'] = bboxes['d_ytl'] / bboxes['h']
-        bboxes['t_xbr'] = bboxes['d_xbr'] / bboxes['w']
-        bboxes['t_ybr'] = bboxes['d_ybr'] / bboxes['h']
-
-        # Extract inputs to the bbox regression model in the correct order
-        X = bboxes[list(self.cv_proposal_engine.bbox_reg_in)]
-        Y = bboxes[list(self.cv_proposal_engine.bbox_reg_out)]
-        
-        # Estimate model coefficients using sklearn
-        from sklearn.linear_model import LinearRegression   # imported here: sklearn only when used
-        bbox_reg_model = LinearRegression()
-        
-        try:
-            bbox_reg_model.fit(X,Y)
-        
-            # Calculate a score 
-            score = bbox_reg_model.score(X,Y)
-            
-            # Assign estimated coefficients to attribute of python wrapper
-            self.bbox_coef = bbox_reg_model.coef_.astype(np.float32).flatten()
-            self.bbox_inter = bbox_reg_model.intercept_.astype(np.float32).flatten()
-            
-            # Re-initialize cpp instance of proposal generator
-            self.initialize_cpp_instance()
-        
-        except:
-            score = 0
-        
-        return score
         
 
 class PropGenDiffplusDOG(ProposalEngineBBoxRegression):

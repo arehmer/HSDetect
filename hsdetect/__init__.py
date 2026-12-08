@@ -39,8 +39,7 @@ def _engine_module_info(module_path):
 
     Read from the source instead of importing the module, so that looking
     for engines imports nothing. A module is only imported once one of its
-    engines is built (see build_engine()), so e.g. sklearn is only loaded
-    when one of the classical classifiers is built.
+    engines is built (see build_engine()).
     """
     with open(module_path, 'rb') as io:
         tree = ast.parse(io.read(), filename=module_path)
