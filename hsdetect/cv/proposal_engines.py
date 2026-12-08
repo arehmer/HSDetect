@@ -509,13 +509,6 @@ class PropGenDiffplusDOG(ProposalEngineBBoxRegression):
     
     def __init__(self,**attr_dict):
         
-        # init_dict =  kwargs.pop('init_dict',None)
-        
-        # if init_dict is not None:
-        #     attr_dict = init_dict
-        # else:
-        #     attr_dict = kwargs
-        
         # Call constructor of parent class
         super(PropGenDiffplusDOG, self).__init__(**attr_dict)
         
@@ -616,13 +609,6 @@ class BackSub(ProposalEngineBBoxRegression):
     name = 'BackSub'
     
     def __init__(self,**attr_dict):
-        
-        # init_dict =  kwargs.pop('init_dict',None)
-        
-        # if init_dict is not None:
-        #     attr_dict = init_dict
-        # else:
-        #     attr_dict = kwargs
         
         # Call constructor of parent class
         super(BackSub, self).__init__(**attr_dict)

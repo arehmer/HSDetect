@@ -15,15 +15,6 @@ from .misc import pd_to_cv2_htpa_DataFrame, pd_to_cv2_htpa_row_detect
 
 from hsdetect import Engine
 
-# from matplotlib import pyplot as plt
-# import pickle as pkl
-# from pathlib import Path
-# from .gradient import Gradient
-# from hspytools.cv.filters import Gradient
-# from .preproc_engines import SlidingWindow
-
-# import time
-# import copy
 
 # Marker identifying this .py as a module containing engines
 IS_ENGINE_MODULE = True

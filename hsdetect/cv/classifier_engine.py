@@ -75,47 +75,6 @@ class ClassifierEngine(Engine):
                 
         return attr_dict
     
-    # def save(self):
-    #     '''
-    #     Returns all non-private an non-builtin attributes of this class
-    #     as a dictionary with the purpose of reloading this instance from the
-    #     attribute dictionary. 
-
-    #     Returns
-    #     -------
-    #     None.
-
-    #     '''
-        
-    #     # Get all instance attributes 
-    #     attr_dict = { k:v for k,v in vars(self).items() \
-    #                  if not k.startswith('_') }
-        
-    #     # Throw out the svm_cpp as it cannot be pickled but will
-    #     # be initialized when calling self.__init__()
-    #     if 'cv_classifier_engine' in self.__dict__:
-    #         del attr_dict['cv_classifier_engine']
-            
-    #     # Throw out the svm_py, which should not be pickled and is initialized
-    #     # by the attributes passed
-    #     if 'svm_py' in self.__dict__:
-    #         del attr_dict['svm_py']
-        
-    #     # Get all class attributes
-    #     class_dict = {}
-    #     for attribute in self.__class__.__dict__.keys():
-    #         # Check if it's a built-in type
-    #         if attribute[:2] != '__':
-    #             # Check if its a method
-    #             value = getattr(self.__class__, attribute)
-    #             if not callable(value):
-    #                 # If not append to dict
-    #                 class_dict[attribute] = value
-
-    #     # Concatenate both
-    #     attr_dict.update(class_dict)
-        
-    #     return attr_dict
     
 
 class ClassEngineLinSVM_CV(ClassifierEngine):

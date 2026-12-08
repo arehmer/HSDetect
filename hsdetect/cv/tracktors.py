@@ -16,7 +16,6 @@ import hsdetect
 from hsdetect.cv.detectors import Detector,build_detector
 from hsdetect.cv.trackers import Tracker,build_tracker
 from . import misc
-# from hsod.misc.annot import AnnotatedFrame, AnnotatedVideo
 
 from hsdetect import Engine
 
@@ -51,120 +50,6 @@ class Tracktor(Engine):
         self._SensorType = SensorType
         
         
-    # def track(self,**kwargs):
-        
-    #     """
-    #     Applys tracktor either frame by frame or loops over a whole sequence
-    #     that is given as a pd.DataFrame.
-
-    #     Parameters
-    #     ----------
-    #     img : np.ndarray
-    #         Frame to apply tracktor to.
-    #     img_idx : int
-    #         Index of that frame.
-    #     video: pd.DataFrame
-    #         Video or sequence of frames as pd.DataFrame to apply tracktor to
-
-    #     Returns
-    #     -------
-    #     None.
-
-    #     """
-        
-    #     img = kwargs.pop('img',None)
-    #     img_idx = kwargs.pop('img_idx',None)
-    #     video = kwargs.pop('video',None)
-        
-        
-    #     # Check if single frame or video is provided
-    #     if isinstance(img,np.ndarray) and isinstance(img_idx,int):
-        
-    #         # Cast image to proper type
-    #         img = img.astype(np.uint16)
-        
-    #         # Apply proposal generator to the single given frame
-    #         det_cv, img_pre  = self.cv_tracktor.track(img,img_idx)
-
-    #         # Convert to pd.DataFrame
-    #         det = misc.cv2_dfTrack_to_pd_DataFrame(det_cv)
-                        
-    #         # Name index "id" for compatiblity with all other classes
-    #         det.index.rename('id',inplace=True)
-            
-    #         # Filter for positive detections
-    #         det = det.loc[det['label']==1]
-            
-                      
-    #         # Convert to AnnotatedFrame type
-    #         return AnnotatedFrame(index = img_idx,
-    #                               image = img_pre,
-    #                               annotations = det)
-
-        
-    #     elif isinstance(video,pd.DataFrame):
-    #         # If a video is provided, loop over the whole video and apply
-    #         # tracktor frame-wise
-            
-    #         # Initialize a list in which to store the tracks for each frame
-    #         bboxes = []
-            
-    #         # Pointer to tparray attribute of detector
-    #         tparray = self.detector.tparray
-            
-    #         imgs = []
-    #         idxs = []
-            
-    #         # Convert all frames to the proper shape
-    #         for idx in video.index:
-                        
-    #             img = video.loc[idx,tparray._pix].values
-    #             img = img.reshape(tparray._npsize).astype(np.uint16)
-        
-        
-    #             imgs.append(img)
-    #             idxs.append(idx)
-            
-    #         i = 0
-
-    #         for idx in idxs:
-                
-    #             # Call the track() method of the Cpp class
-    #             time.sleep(0.01)
-    #             df_bboxes, _ = self.cv_tracktor.track(imgs[i],idx)
-    #             time.sleep(0.01)
-    #             i = i+1
-    #             # Convert to pd.DataFrame
-    #             df_bboxes = pd.DataFrame(data = df_bboxes.get_content(),
-    #                                       columns = df_bboxes.get_headers())
-                                
-    #             # Append found boxes, if any                
-    #             if len(df_bboxes)>0:
-    #                 bboxes.append(df_bboxes)
-
-    #         # Concatenate all DataFrames, if any
-    #         if len(bboxes)>0:
-    #             bboxes = pd.concat(bboxes)
-    #         else:
-    #         # Else set bboxes to an empty DataFrame
-    #             bboxes = df_bboxes
-            
-    #         # Cast datatypes
-    #         bboxes = bboxes.astype(self.detector.cv_datatypes)
-            
-    #         # Set original index back
-    #         bboxes = bboxes.set_index('idx',drop=True)
-            
-    #         # Tracktor sets the index equal to the tracks, which makes sense
-    #         # from a frame-wise point of view, but not in a video since indices
-    #         # will not be unique anymore
-    #         bboxes = bboxes.reset_index(drop=True)
-
-    #         # Name index "id" for compatiblity with all other classes
-    #         bboxes.index.rename('id',inplace=True)
-            
-
-    #         return bboxes
            
 
     def process(self,data,**kwargs):

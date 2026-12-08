@@ -168,11 +168,6 @@ class PreprocEngAWA(PreprocEngine):
         idx_filt, img_proc = self.cv_preproc_engine.process(frame,
                                                             idx)
         
-        # # Create an AnnotatedFrame
-        # annot_frame =  AnnotatedFrame(index = idx_filt,
-        #                               image = img_proc,
-        #                               annotations = annotations)
-                
         # Prepare dictionary for return
         return_dict = {}    
         return_dict.update(kwargs)          # keep passed kwargs
@@ -336,17 +331,6 @@ class BackgroundSub(PreprocEngine):
             raise NotImplementedError()
 
 
-    # def _normalize_detections(self, detections) -> List[BoundingBox]:
-    #     """Accept either a pandas DataFrame with xtl/ytl/xbr/ybr columns
-    #     (as passed by _process_avideo(), i.e. frame.annotations) or a
-    #     list/iterable of (xtl, ytl, xbr, ybr) tuples (matching this
-    #     module's BoundingBox type and the _enlarge_boxes/_boxes_to_mask
-    #     helpers), and normalize to a plain list of tuples.
-    #     """
-    #     if hasattr(detections, "columns"):  # duck-type pandas.DataFrame
-    #         cols = ["xtl", "ytl", "xbr", "ybr"]
-    #         return list(detections[cols].itertuples(index=False, name=None))
-    #     return list(detections)
     
 
             
@@ -533,24 +517,6 @@ class BackgroundSub(PreprocEngine):
     
     
 
-# def shrink_and_center(img: np.ndarray, factor: float) -> np.ndarray:
-#     if not 0 < factor < 1:
-#         raise ValueError("factor must be between 0 and 1")
-
-#     h, w = img.shape[:2]
-#     new_w, new_h = max(1, int(round(w * factor))), max(1, int(round(h * factor)))
-
-#     # INTER_AREA is the best interpolation for downscaling
-#     small = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_AREA)
-
-#     # Zero-initialized canvas with the original shape and dtype
-#     canvas = np.zeros_like(img)
-
-#     top = (h - new_h) // 2
-#     left = (w - new_w) // 2
-#     canvas[top:top + new_h, left:left + new_w] = small
-
-#     return canvas    
 
 class NetInput(PreprocEngine):
     """Builds the detector input from the frame of BackgroundSub with
@@ -679,14 +645,6 @@ class ZeroCorners(PreprocEngine):
         # Set corners (detection_mask = 0) to zero
         frame[~detection_mask] = 0
         
-        # Shrink and center (commented out, trying to fix through augmentation)
-        # frame = shrink_and_center(frame,0.64)
-        
-        # Create an AnnotatedFrame
-        # annot_frame =  AnnotatedFrame(index = idx,
-        #                               image = frame,
-        #                               annotations = annotations)
-                
         # Prepare dictionary for return
         return_dict = {}    
         return_dict.update(kwargs)          # keep passed kwargs
@@ -751,106 +709,3 @@ class ShrinkCenter(PreprocEngine):
                                 else shrink_and_center(frame, self.factor))
         return_dict['idx'] = idx
         return return_dict
-
-        
-
-    
-    # def process(self,**kwargs)->cv2.htpa.DataFrame:
-    #     '''
-    #     Applies pre_process() method of Cpp class PreprocEngAWA
-
-    #     Parameters
-    #     ----------
-    #     frame : np.ndarray
-    #         Frame to apply proposal generator to.
-    #     idx : int
-    #         Index of that frame.
-    #     video: pd.DataFrame
-    #         Video or sequence of frames as pd.DataFrame to apply proposal
-    #         generator to
-
-    #     Returns
-    #     -------
-    #     bboxes : TYPE
-    #         DESCRIPTION.
-
-    #     '''
-
-    #     img = kwargs.pop('frame',None)
-    #     img_idx = kwargs.pop('idx',None)
-    #     video = kwargs.pop('video',None)
-        
-    #     # Check if single frame or video is provided
-    #     if isinstance(img,np.ndarray) and isinstance(img_idx,int):
-            
-    #         # Cast image to proper type just to be sure
-    #         img = img.astype(np.uint16)
-            
-    #         # Apply preprocessing engine to the single given frame
-    #         idx_filt, img_proc = self.cv_preproc_engine.process(img, img_idx)
-            
-    #         return img_proc,idx_filt
-                        
-            
-    #     elif isinstance(video,pd.DataFrame):
-    #         # Copy video to not overwrite the original
-    #         video_proc = video.copy()
-            
-    #         # If a video is provided, loop over the whole video and apply
-    #         # preprocessing engine frame-wise
-    #         for idx in video.index:
-    #             img = video.loc[idx,self._tparray._pix].values
-    #             img = img.reshape(self._tparray._npsize).astype(np.uint16)
-        
-    #             # Call the get_proposal() method of the Cpp class
-    #             idx_filt, img_proc = self.cv_preproc_engine.process(img,
-    #                                                                 idx)
-                
-    #             video_proc.loc[idx_filt,self._tparray._pix] = img_proc.flatten()
-            
-    #         # After processing a whole video, reset the internal filter buffer
-    #         # by creating the C++ object completely new
-    #         self.reset()
-            
-    #         return video_proc
-        
-    #     elif isinstance(video,AnnotatedVideo):
-            
-    #         # Initialize list to store pre-preocessed video in
-    #         video_proc = {}
-            
-    #         # Loop over all frames
-    #         for frame in video:
-                
-    #             img = frame.image
-    #             annot = frame.annotations.copy()
-    #             idx = frame.index
-                
-    #             # Apply OpenCV instance 
-    #             idx_filt, img_proc = self.cv_preproc_engine.process(img,
-    #                                                                 idx)
-                
-    #             frame_proc = AnnotatedFrame(idx_filt,
-    #                                         img_proc,
-    #                                         annot)
-                
-    #             # Append processed frame to dictionary. That way frames which
-    #             # are filtered later due to filter buffer delays are automatically
-    #             # overwritten with the newest version
-    #             video_proc[idx_filt] = frame_proc
-                
-    #         # Unpack all annotated Frames into a list
-    #         video_proc_list = [video_proc[k] for k in video_proc.keys()]
-            
-    #         # Make an AnnotatedVideo from that list
-    #         avideo = AnnotatedVideo()
-    #         avideo.from_AnnotatedFrames(video_proc_list)
-            
-    #         # After processing a whole video, reset the internal filter buffer
-    #         # by creating the C++ object completely new
-    #         self.reset()
-            
-    #         return avideo
-
-
-        
