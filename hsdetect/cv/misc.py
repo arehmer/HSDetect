@@ -68,7 +68,7 @@ def Engine_to_FileStorage(engine, file:Path):
     
     
     
-def cv2_row_detect_to_pd_Series(row_detect : cv2.htpa.row_detect)->pd.Series:
+def cv2_row_detect_to_pd_Series(row_detect)->pd.Series:
     
 
     # Create an empty pd.Series to write values to
@@ -88,7 +88,7 @@ def cv2_row_detect_to_pd_Series(row_detect : cv2.htpa.row_detect)->pd.Series:
     
     
 
-def cv2_dfTrack_to_pd_DataFrame(df_cpp : cv2.htpa.DataFrameTrack_v0):
+def cv2_dfTrack_to_pd_DataFrame(df_cpp):
     
     # Create a dictionary with {column_name:datatype} for every column
     row_detect = cv2.htpa.row_track_v0()
@@ -103,7 +103,7 @@ def cv2_dfTrack_to_pd_DataFrame(df_cpp : cv2.htpa.DataFrameTrack_v0):
     
     return df
 
-def cv2_dfDetect_to_pd_DataFrame(df_cpp : cv2.htpa.DataFrameTrack_v0):
+def cv2_dfDetect_to_pd_DataFrame(df_cpp):
     
     # Create a dictionary with {column_name:datatype} for every column
     row_detect = cv2.htpa.row_detect()
@@ -119,7 +119,7 @@ def cv2_dfDetect_to_pd_DataFrame(df_cpp : cv2.htpa.DataFrameTrack_v0):
     return df
 
 
-def cv2_to_pd_DataFrame(df_cpp : cv2.htpa.DataFrame):
+def cv2_to_pd_DataFrame(df_cpp):
     
     return cv2_dfDetect_to_pd_DataFrame(df_cpp)
 

@@ -56,7 +56,7 @@ class FeatureEngine(Engine):
     def get_features(self,
                      img:np.ndarray,
                      mask:np.ndarray,
-                     bboxes:pd.DataFrame | pd.Series | cv2.htpa.DataFrame)->np.ndarray:
+                     bboxes:pd.DataFrame | pd.Series)->np.ndarray:
         
         # Cast img to proper type
         img = img.astype(np.uint16)
@@ -78,7 +78,7 @@ class FeatureEngine(Engine):
     def get_features_roi(self,
                          roi:np.ndarray,
                          roi_mask:np.ndarray,
-                         roi_annot:pd.DataFrame | pd.Series | cv2.htpa.DataFrame)->np.ndarray:
+                         roi_annot:pd.DataFrame | pd.Series)->np.ndarray:
         
         if not roi.dtype == np.uint16:
             raise TypeError('roi is not type uint16')

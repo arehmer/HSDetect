@@ -19,6 +19,7 @@ from hspy.tparray import TPArray
 # from eval_measures import IoU
 
 from hsdetect import Engine
+from hsdetect.cv import boxes
 
 # Marker identifying this .py as a module containing engines
 IS_ENGINE_MODULE = True
@@ -29,6 +30,8 @@ def build_postprocessing_engine(**kwargs):
         return BoxRescale(**kwargs)
     elif name == 'BgBoxFilter':
         return BgBoxFilter(**kwargs)
+    elif name == 'PostprocEngineNMS':
+        return PostprocEngineNMS(**kwargs)
     else:
         raise Exception('Preprocessing Engine ' + name + ' not known!')
 
@@ -228,3 +231,38 @@ class BgBoxFilter(PostprocEngine):
         if iou is None:
             return annotations
         return annotations.loc[iou >= self.min_iou]
+
+
+class PostprocEngineNMS(PostprocEngine):
+    """Keeps the boxes of one class label, applies non-maximum suppression
+    and optionally removes boxes that lie inside another box."""
+
+    name = 'PostprocEngineNMS'
+
+    def __init__(self, **attr_dict):
+        self.SensorType = attr_dict.pop('SensorType', None)
+        self.IoU_thresh = attr_dict.pop('IoU_thresh', 0.7)
+        self.filter_nested = attr_dict.pop('filter_nested', True)
+
+    @property
+    def IoU_thresh(self):
+        return self._IoU_thresh
+
+    @IoU_thresh.setter
+    def IoU_thresh(self, IoU_thresh: float):
+        self._IoU_thresh = float(IoU_thresh)
+
+    @property
+    def filter_nested(self):
+        return self._filter_nested
+
+    @filter_nested.setter
+    def filter_nested(self, filter_nested: bool):
+        self._filter_nested = bool(filter_nested)
+
+    def process(self, bboxes: pd.DataFrame, label: int) -> pd.DataFrame:
+        bboxes = bboxes.loc[bboxes['label'] == label].reset_index(drop=True)
+        bboxes = boxes.NMS(bboxes, self.IoU_thresh)
+        if self.filter_nested:
+            bboxes = boxes.filter_nested(bboxes)
+        return bboxes

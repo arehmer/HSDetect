@@ -160,7 +160,7 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
 
     def predict(self,
                 X:np.ndarray,
-                bboxes : pd.Series | pd.DataFrame | cv2.htpa.DataFrame):
+                bboxes : pd.Series | pd.DataFrame):
         
         # Cast X to proper datatype
         X = X.astype(np.float32)
@@ -182,7 +182,7 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         
     def decision_function(self,
                           X : np.ndarray,
-                          bboxes : pd.Series | pd.DataFrame | cv2.htpa.DataFrame):
+                          bboxes : pd.Series | pd.DataFrame):
         
         # Cast X to proper datatype
         X = X.astype(np.float32)
@@ -358,13 +358,13 @@ class BoxPoseClassifier(ClassifierEngine):
 
     def predict(self,
                 X: np.ndarray,
-                bboxes: pd.Series | pd.DataFrame | cv2.htpa.DataFrame):
+                bboxes: pd.Series | pd.DataFrame):
         """X is ignored; features are computed from bboxes."""
         return self.decision_function(X, bboxes)
 
     def decision_function(self,
                           X: np.ndarray,
-                          bboxes: pd.Series | pd.DataFrame | cv2.htpa.DataFrame):
+                          bboxes: pd.Series | pd.DataFrame):
         """X is ignored; features are computed from bboxes."""
         bboxes_pred = self._to_pandas(bboxes)
         X_box, valid = self.features_from_bboxes(bboxes_pred)

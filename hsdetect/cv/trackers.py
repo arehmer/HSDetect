@@ -63,7 +63,7 @@ class Tracker(Engine):
 
     def track(self,
               frame:np.ndarray,
-              roi_annot: pd.DataFrame | pd.Series | cv2.htpa.DataFrame):
+              roi_annot: pd.DataFrame | pd.Series):
     
         # Check if inputs have proper type
         if not isinstance(frame,np.ndarray):
@@ -194,7 +194,7 @@ class BlockTracker(Tracker):
         
     def init_tracking_target(self,
                              frame:np.ndarray,
-                             roi_annot: pd.DataFrame | cv2.htpa.DataFrame):
+                             roi_annot: pd.DataFrame):
     
         # Check if inputs have proper type
         if not isinstance(frame,np.ndarray):
