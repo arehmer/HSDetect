@@ -9,7 +9,7 @@ description = "Object detection and tracking for Heimann Sensor thermopile array
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.13"
+requires-python = ">=3.10"
 authors = [
     { name = "Alexander Rehmer", email = "rehmer@heimannsensor.com" },
 ]

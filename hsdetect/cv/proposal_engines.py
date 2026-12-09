@@ -439,7 +439,6 @@ class PropGenDiffplusDOG(ProposalEngineBBoxRegression):
         self.kernel_size = attr_dict.pop('kernel_size',3)
         self.dog_thresh = attr_dict.pop('dog_thresh',3)
         self.dog_region = attr_dict.pop('dog_region',3)
-        self.intensity_weight = attr_dict.pop('intensity_weight',3)
 
         self.reset()
 

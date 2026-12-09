@@ -163,6 +163,9 @@ class InferenceProcess(RWProcess_R1):
         if self.inference_engine is None:
             raise RuntimeError('Was not able to build inference engine from ' + \
                                f'{self.inference_engine_dir}.')
+
+        self.tparray = TPArray(SensorType=self.inference_engine.sensor_type())
+        self.num_pix = len(self.tparray._pix)
         
             
     def _target(self):
@@ -175,7 +178,9 @@ class InferenceProcess(RWProcess_R1):
         if data['success'] == True:
             
             # Get frame 
-            frame = data['frame'].reshape((120,160))
+            frame = data['frame']
+            if frame.ndim == 1:
+                frame = frame[0:self.num_pix].reshape(self.tparray._npsize)
             
             try:
                 # Pass frame to inference engine

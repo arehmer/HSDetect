@@ -143,6 +143,13 @@ class InferenceEngine:
         """
         return list(self._inference_pipeline.keys())
 
+    def sensor_type(self) -> int:
+        """SensorType of the first engine that defines one."""
+        for engine in self.engines:
+            if getattr(engine, 'SensorType', None) is not None:
+                return engine.SensorType
+        raise ValueError('No engine of the pipeline defines a SensorType.')
+
     def get_engine(self, name: str) -> Engine:
         """Return the engine called `name`.
 
