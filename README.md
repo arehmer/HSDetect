@@ -67,8 +67,8 @@ must match the one the pipeline was made for. Press `q` or `Esc` to stop.
 
 ## Examples
 
-`ExamplePipelines` contains example parameter files: HSv01 tracking (32x32),
-YOLO detection and YOLO detection with pose classification (160x120).
+`ExamplePipelines` contains example parameter files: HSv01 tracking (32x32)
+and YOLO detection with pose classification (160x120).
 ONNX models are not part of the repository; copy the `.onnx` files named in
 a parameter file into its folder.
 

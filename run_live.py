@@ -9,8 +9,7 @@ the PatchPoseClassifier).
 
 Usage:
     python run_live.py --usb                 # stream only, no model
-    python run_live.py --model ExamplePipelines/DetectionClassify --usb
-    python run_live.py --model ExamplePipelines/Detection --usb ABC123
+    python run_live.py --model ExamplePipelines/DetectionClassify --usb ABC123
     python run_live.py --model ExamplePipelines/HSv01 --udp 192.168.240.80
 
 --model is relative to this script (or absolute); without it the frames
