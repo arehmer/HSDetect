@@ -1,17 +1,7 @@
 import pandas as pd
 import numpy as np
-import cv2
-
-from collections import defaultdict
-
-from hsdetect.cv.misc import IoU
-from . import misc
-
-
 
 from hspy.tparray import TPArray
-
-import hsdetect
 
 from hsdetect.cv.preproc_engines import PreprocEngine,build_preprocessing_engine
 from hsdetect.cv.postproc_engines import PostprocEngine,build_postprocessing_engine
@@ -125,16 +115,10 @@ class SubDetector(Detector):
         self.feature_engine = attr_dict.pop('feature_engine',None)
         self.classifier_engine = attr_dict.pop('classifier_engine',None)
         
-        # ----------------------- Initialize Cpp instance --------------------
-        if hasattr(self.classifier_engine, 'cv_classifier_engine'):
-            self.initialize_cpp_instance()
-
-    def initialize_cpp_instance(self):
-               
-        self.cv_detector = cv2.htpa.SubDetector(self.winSize,
-                                                self.feature_engine.cv_feature_engine,
-                                                self.classifier_engine.cv_classifier_engine)
-    
+        if (self.feature_engine is not None and self.classifier_engine is not None
+                and len(getattr(self.classifier_engine, 'coef', [])) != 0
+                and self.feature_engine.n_features() != self.classifier_engine.n_feature):
+            raise ValueError('Number of features of feature engine and classifier differ.')
 
     @property
     def winSize(self):
@@ -178,6 +162,12 @@ class SubDetector(Detector):
     def process(self, data, **kwargs):
         raise NotImplementedError('Subdetector has no process method!')
 
+    def process_rois(self, img:np.ndarray, mask:np.ndarray,
+                     bboxes:pd.DataFrame) -> pd.DataFrame:
+        """Classifies the given boxes of img, returns them with score and label."""
+        X = self.feature_engine.get_features(img, mask, bboxes)
+        return self.classifier_engine.decision_function(X, bboxes)
+
     
 class OneScaleDetector(Detector):
 
@@ -197,20 +187,7 @@ class OneScaleDetector(Detector):
         
         # ------------------------- SubDetector ------------------------------
         self.SubDetector = attr_dict.pop('SubDetector',None)
-        
-        self.initialize_cpp_instance()
-        
-    
-    def initialize_cpp_instance(self):
-               
-        self.cv_detector = \
-            cv2.htpa.OneScaleDetector(self.SensorType,
-                                      self.SubDetector.cv_detector,
-                                      self.preproc_engine.cv_preproc_engine,
-                                      self.proposal_engine.cv_proposal_engine,
-                                      self.postproc_engine.cv_postproc_engine)
-    
-        
+
     @property
     def preproc_engine(self):
         return self._preproc_engine  
@@ -278,33 +255,27 @@ class OneScaleDetector(Detector):
         use_gt = kwargs.pop('use_gt',True)
         
         frame = frame.astype(np.uint16)
-        
-        det_cv, frame_pre = self.cv_detector.process_frame(frame,
-                                                           idx,
-                                                           True,
-                                                           True)
-        
-        # Convert to pd.DataFrame
-        det = misc.cv2_to_pd_DataFrame(det_cv)
-                    
-        # Name index "id" for compatiblity with all other classes
+
+        if self.preproc_engine is not None:
+            pre = self.preproc_engine.process({'frame': frame, 'idx': idx})
+            frame_pre, idx_pre = pre['frame'], pre['idx']
+        else:
+            frame_pre, idx_pre = frame.copy(), idx
+
+        det = self.detect(frame_pre, idx_pre)
         det.index.rename('id',inplace=True)
 
-        # Prepare dictionary for return
         return_dict = {'frame_pre':frame_pre,
                        'idx_pre':None,
                        'detections': det}
-        
-        # Add background to return dict if BackSub is applied
-        if isinstance(self.proposal_engine, hsdetect.cv.proposal_engines.BackSub):
-            return_dict['bg'] = \
-                self.proposal_engine.cv_proposal_engine._bg
-            return_dict['bg_mask'] = \
-                self.proposal_engine.cv_proposal_engine._bg_mask
-                
+
+        if isinstance(self.proposal_engine, BackSub):
+            return_dict['bg'] = self.proposal_engine._bg
+            return_dict['bg_mask'] = self.proposal_engine._bg_mask
+
         # If the ProposalEngine uses background subtraction, update the 
         # background
-        if isinstance(self.proposal_engine, hsdetect.cv.proposal_engines.BackSub):
+        if isinstance(self.proposal_engine, BackSub):
             if update_bg:
                 # Use the given annotations background updating
                 if use_gt:
@@ -317,3 +288,24 @@ class OneScaleDetector(Detector):
                                                detections)
         
         return return_dict
+
+    def detect(self, frame_pre:np.ndarray, idx:int) -> pd.DataFrame:
+        """
+        Proposals of the preprocessed frame, classified by the SubDetector and
+        post-processed separately for every class label (all boxes of the
+        first label, then of the second, ...).
+        """
+        bboxes = self.proposal_engine.propose(frame_pre, idx)
+        bboxes['detector_idx'] = 0
+        if len(bboxes) == 0:
+            return bboxes
+
+        mask = np.ones(frame_pre.shape, np.uint8)
+        bboxes = self.SubDetector.process_rois(frame_pre, mask, bboxes)
+        bboxes['idx'] = np.arange(len(bboxes))
+
+        if self.postproc_engine is None:
+            return bboxes
+        labels = self.SubDetector.classifier_engine.label
+        return pd.concat([self.postproc_engine.process(bboxes, label)
+                          for label in labels], ignore_index=True)

@@ -180,10 +180,4 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# Evaluation: models, test videos, annotations and generated results
-EvaluateScripts/DetectionModels/
-EvaluateScripts/ClassifierModels/
-EvaluateScripts/data/
-EvaluateScripts/dataOnePerson/
-EvaluateScripts/DetectionResults/
-EvaluateScripts/ClassifierResults/
+uv.lock

@@ -8,10 +8,9 @@ Created on Fri May 24 10:11:20 2024
 import numpy as np
 import pandas as pd
 
-import hsdetect
 # from hsdetect.cv import cpp_wrapper
 from hspy.tparray import TPArray
-from hsdetect.cv import misc
+from hsdetect.cv import misc, boxes
 import cv2
 
 from hsdetect import Engine
@@ -125,33 +124,25 @@ class ProposalEngine(Engine):
                        **kwargs:dict) -> dict:
         
         frame = frame.astype(np.uint16)
-        
-        prop_cv = self.cv_proposal_engine.process(frame,
-                                                  idx)
-        
-        # Convert to pd.DataFrame
-        prop = misc.cv2_to_pd_DataFrame(prop_cv)
-        
-        # Name index "id" for compatiblity with all other classes
+
+        prop = self.propose(frame, idx)
         prop.index.rename('id',inplace=True)
 
-        # Prepare dictionary for return
         return_dict = {'frame':frame,
                        'idx_pre':None,
                        'detections': prop}
-        
-        if isinstance(self, hsdetect.cv.proposal_engines.BackSub):
-            return_dict['bg'] = \
-                self.cv_proposal_engine._bg
-            return_dict['bg_mask'] = \
-                self.cv_proposal_engine._bg_mask
-            return_dict['bg_diff'] = \
-                self.cv_proposal_engine._bg_diff
-        
-        return return_dict  
-    
-    
-        
+
+        if isinstance(self, BackSub):
+            return_dict['bg'] = self._bg
+            return_dict['bg_mask'] = self._bg_mask
+            return_dict['bg_diff'] = self._bg_diff
+
+        return return_dict
+
+    def propose(self, frame: np.ndarray, idx: int) -> pd.DataFrame:
+        """Proposals for one uint16 frame as detection DataFrame."""
+        return misc.cv2_to_pd_DataFrame(self.cv_proposal_engine.process(frame, idx))
+
     def has_bbox_regression(self):
         if self.cv_proposal_engine.has_bbox_regression():
             return True
@@ -408,8 +399,57 @@ class ProposalEngineBBoxRegression(ProposalEngine):
         raise Exception('This method must be overwritten by the child class.')
 
     def reset(self):
-        
+
         self.initialize_cpp_instance()
+
+    def has_bbox_regression(self):
+        return bool(np.any(self.bbox_coef != 0) or np.any(self.bbox_inter != 0))
+
+    def finalize_proposals(self, proposals: pd.DataFrame) -> pd.DataFrame:
+        """Size filter, bounding box regression and padding of proposals."""
+        if self.filter_size:
+            w_ok = proposals['w'].between(self.min_size[0], self.max_size[0])
+            h_ok = proposals['h'].between(self.min_size[1], self.max_size[1])
+            proposals = proposals.loc[w_ok & h_ok].reset_index(drop=True)
+        if self.has_bbox_regression():
+            proposals = self.apply_regression_model(proposals)
+        if self.n_padding != 0:
+            proposals = self.pad_bboxes(proposals)
+        return proposals
+
+    def apply_regression_model(self, proposals: pd.DataFrame) -> pd.DataFrame:
+        """Moves each box corner by an offset relative to the box size that
+        is linear in the corner coordinates. Boxes that collapse are dropped."""
+        if len(proposals) == 0:
+            return proposals
+        tparray = TPArray(SensorType=self.SensorType)
+        coef = np.asarray(self.bbox_coef, np.float32).reshape(4, 4)
+        inter = np.asarray(self.bbox_inter, np.float32).reshape(4)
+        corners = proposals[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float32)
+        size = (corners[:, 2:] - corners[:, :2])
+        offset = corners @ coef.T + inter
+        pred = offset * np.tile(size, 2) + corners
+        pred = np.sign(pred) * np.floor(np.abs(pred) + 0.5)
+        limit = np.array([tparray.width, tparray.height] * 2)
+        pred = np.clip(pred, 0, limit).astype(np.int64)
+        proposals = proposals.copy()
+        proposals[['xtl', 'ytl', 'xbr', 'ybr']] = pred
+        proposals['w'] = proposals['xbr'] - proposals['xtl']
+        proposals['h'] = proposals['ybr'] - proposals['ytl']
+        keep = (proposals['w'] > 0) & (proposals['h'] > 0)
+        return proposals.loc[keep].reset_index(drop=True)
+
+    def pad_bboxes(self, proposals: pd.DataFrame) -> pd.DataFrame:
+        tparray = TPArray(SensorType=self.SensorType)
+        n = self.n_padding
+        proposals = proposals.copy()
+        proposals['xtl'] = (proposals['xtl'] - n).clip(lower=0)
+        proposals['ytl'] = (proposals['ytl'] - n).clip(lower=0)
+        proposals['xbr'] = (proposals['xbr'] + n).clip(upper=tparray.width)
+        proposals['ybr'] = (proposals['ybr'] + n).clip(upper=tparray.height)
+        proposals['w'] = proposals['xbr'] - proposals['xtl']
+        proposals['h'] = proposals['ybr'] - proposals['ytl']
+        return proposals
 
         
 
@@ -530,25 +570,19 @@ class BackSub(ProposalEngineBBoxRegression):
         self.N_init = attr_dict.pop('N_init',5)
 
 
-        # Initialize cpp instance
-        self.initialize_cpp_instance()
+        self.reset()
 
-    def initialize_cpp_instance(self):
-        
-        self.cv_proposal_engine = cv2.htpa.BackSub(self.SensorType,
-                                                   self.n_padding,
-                                                   self.filter_size,
-                                                   self.min_size,
-                                                   self.max_size,
-                                                   self.mask,
-                                                   self.diff_thresh,
-                                                   self.bg_update_thresh,
-                                                   self.decay,
-                                                   self.N_init,
-                                                   self.bbox_coef,
-                                                   self.bbox_inter)
-        # print('Remove outcommented bg_update_thresh!')
-    
+    # Detections are enlarged by this many pixels before they are excluded
+    # from the background update
+    pix_enlarge = 2
+
+    def reset(self):
+        self._bg = None
+        self._bg_mask = None
+        self._bg_diff = None
+        self._bg_valid = False
+        self._n_init = 0
+
     @property
     def diff_thresh(self):
         return self._diff_thresh
@@ -605,10 +639,10 @@ class BackSub(ProposalEngineBBoxRegression):
         if not isinstance(bg_mask,np.ndarray) or not (bg_mask.dtype == np.uint8):
             raise TypeError(f'bg_mask is type {bg_mask.dtype} instead of {np.uint8}')
             
-        # Call method of cpp instance
-        self.cv_proposal_engine.set_initial_bg(bg,
-                                               bg_mask)
-        
+        self._bg = bg.copy()
+        self._bg_mask = bg_mask.copy()
+        self._bg_valid = True
+
     def update_bg(self, frame : np.ndarray , detections : pd.DataFrame):
         """
         
@@ -633,13 +667,75 @@ class BackSub(ProposalEngineBBoxRegression):
         if not isinstance(detections,pd.DataFrame):
             raise TypeError(f'detections is type {type(detections)} instead of {pd.DataFrame}')
         
-        # Convert pd.DataFrame to cpp equivalent
-        cv2_htpa_df = misc.pd_to_cv2_htpa_DataFrame(detections)
-        
-        # Call method of cpp instance
-        self.cv_proposal_engine.update_bg(frame,
-                                          cv2_htpa_df)
-        
+        h, w = frame.shape
+        det_mask = np.zeros((h, w), np.uint8)
+        e = self.pix_enlarge
+        for xtl, ytl, xbr, ybr in detections[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.int64):
+            det_mask[max(0, ytl - e):min(h - 1, ybr + e),
+                     max(0, xtl - e):min(w - 1, xbr + e)] = 255
+
+        # The first call only stores the frame as background candidate
+        if not self._bg_valid and self._n_init == 0:
+            self._bg = frame.copy()
+            self._bg_mask = ~det_mask
+            self._n_init = 1
+            return
+
+        # Pixels far from the background are excluded from the update as well
+        diff_mask = np.where(cv2.absdiff(frame, self._bg) > self.diff_thresh,
+                             255, 0).astype(np.uint8)
+        det_mask = det_mask | diff_mask
+        self._bg_mask = self._bg_mask | ~det_mask
+
+        bg_cand = np.where(det_mask > 0, self._bg, frame).astype(np.float32)
+        decay = np.float32(self.decay)
+        bg = decay * self._bg.astype(np.float32) + (np.float32(1) - decay) * bg_cand
+        self._bg = np.clip(np.rint(bg), 0, 65535).astype(np.uint16)
+
+        if not self._bg_valid and self._n_init < self.N_init - 1:
+            self._n_init += 1
+        if not self._bg_valid and self._n_init == self.N_init - 1:
+            self._bg_valid = True
+
+    def propose(self, frame: np.ndarray, idx: int) -> pd.DataFrame:
+        """
+        Thresholds |frame - background| inside mask and background mask and
+        returns the bounding boxes of the 8-connected components of the
+        binary image, of its closing and of its erosion (enlarged by one
+        pixel). Empty until a valid background exists.
+        """
+        if not self._bg_valid:
+            return boxes.to_detect_frame()
+
+        diff = cv2.absdiff(frame, self._bg)
+        self._bg_diff = diff
+        valid = (self.mask & self._bg_mask) > 0
+        binary = np.where(valid & (diff > self.diff_thresh), 255, 0).astype(np.uint8)
+
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        closed = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
+        eroded = cv2.erode(binary, kernel)
+
+        rows = []
+        for img, pad in ((binary, 0), (closed, 0), (eroded, 1)):
+            _, _, stats, _ = cv2.connectedComponentsWithStats(img, connectivity=8)
+            for x, y, bw, bh, _ in stats[1:]:
+                xtl, ytl, xbr, ybr = x, y, x + bw, y + bh
+                if pad:
+                    xtl, ytl = max(0, xtl - pad), max(0, ytl - pad)
+                    xbr = min(img.shape[1] - 1, xbr + pad)
+                    ybr = min(img.shape[0] - 1, ybr + pad)
+                rows.append((xtl, ytl, xbr, ybr))
+
+        rows = np.array(rows, np.int64).reshape(-1, 4)
+        proposals = boxes.to_detect_frame(pd.DataFrame({
+            'idx': np.arange(len(rows)),
+            'xtl': rows[:, 0], 'ytl': rows[:, 1],
+            'xbr': rows[:, 2], 'ybr': rows[:, 3],
+            'w': rows[:, 2] - rows[:, 0], 'h': rows[:, 3] - rows[:, 1],
+            'image_id': idx}))
+
+        return self.finalize_proposals(proposals)
 
     def compile_initial_background_avg(self,
                                        frames : list,

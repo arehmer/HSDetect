@@ -240,9 +240,13 @@ class PostprocEngineNMS(PostprocEngine):
     name = 'PostprocEngineNMS'
 
     def __init__(self, **attr_dict):
-        self.SensorType = attr_dict.pop('SensorType', None)
         self.IoU_thresh = attr_dict.pop('IoU_thresh', 0.7)
         self.filter_nested = attr_dict.pop('filter_nested', True)
+
+    def save(self):
+        return {'IoU_thresh': self.IoU_thresh,
+                'filter_nested': self.filter_nested,
+                'name': self.name}
 
     @property
     def IoU_thresh(self):

@@ -122,13 +122,8 @@ class PreprocEngAWA(PreprocEngine):
         self.S = attr_dict.pop('S')
         self.a = attr_dict.pop('a')
         self.eps = attr_dict.pop('eps')
-        
-        
+        self.reset()
 
-        self.cv_preproc_engine = \
-            cv2.htpa.PreprocEngAWA(self.SensorType, self.K, self.S, 
-                                   self.a, self.eps)
-            
     @property
     def K(self):
         return self._K
@@ -158,36 +153,76 @@ class PreprocEngAWA(PreprocEngine):
         self._eps = eps
 
     
+    def reset(self):
+        n = 2 * self.K + 1
+        h, w = self._tparray._npsize
+        self._buffer = np.zeros((n, h, w), dtype=np.float32)
+        self._idx_buffer = np.zeros(n, dtype=np.int64)
+        self._n_buffered = 0
+
+        # Shifted views of the zero-padded buffer, one per spatial offset,
+        # and the mask of support pixels inside the frame
+        S = self.S
+        valid = np.pad(np.ones((h, w), dtype=bool), S)
+        self._offsets = [(dy, dx) for dy in range(2 * S + 1)
+                         for dx in range(2 * S + 1)]
+        self._valid = np.stack([valid[dy:dy + h, dx:dx + w]
+                                for dy, dx in self._offsets])
+
+    def filter(self, frame: np.ndarray, idx: int) -> tuple[int, np.ndarray]:
+        """
+        Adds a frame to the buffer of 2K+1 frames and returns the index and
+        the filtered version of the middle frame. Until the buffer is full the
+        frame itself is returned unfiltered.
+
+        Each pixel is the weighted mean of its (2S+1)x(2S+1) neighbourhood in
+        all buffered frames with weights 1 / (1 + a * max(eps^2, diff^2)),
+        diff being the difference to the pixel value.
+        """
+        self._buffer = np.roll(self._buffer, -1, axis=0)
+        self._buffer[-1] = frame
+        self._idx_buffer = np.roll(self._idx_buffer, -1)
+        self._idx_buffer[-1] = idx
+        self._n_buffered = min(self._n_buffered + 1, len(self._buffer))
+
+        if self._n_buffered < len(self._buffer):
+            return idx, np.asarray(frame).astype(np.uint16)
+
+        h, w = self._tparray._npsize
+        S = self.S
+        buf = np.trunc(self._buffer).astype(np.int64)
+        pixel = buf[self.K]
+        padded = np.pad(buf, ((0, 0), (S, S), (S, S)))
+
+        num = np.zeros((h, w))
+        den = np.zeros((h, w))
+        eps2 = int(self.eps) ** 2
+        for (dy, dx), valid in zip(self._offsets, self._valid):
+            supp = padded[:, dy:dy + h, dx:dx + w]
+            diff2 = np.maximum((pixel - supp) ** 2, eps2)
+            coef = 1.0 / (1.0 + np.float32(self.a) * diff2.astype(np.float32))
+            coef = coef * valid
+            num += (coef * supp).sum(axis=0)
+            den += coef.sum(axis=0)
+
+        filtered = np.clip(np.rint((num / den).astype(np.float32)), 0, 65535).astype(np.uint16)
+        return int(self._idx_buffer[self.K]), filtered
+
     def _process_frame(self,
                        frame:np.ndarray,
                        idx:int,
                        **kwargs : dict) -> dict:
-                
-        frame = frame.astype(np.uint16).reshape(self._tparray._npsize)
-        
-        idx_filt, img_proc = self.cv_preproc_engine.process(frame,
-                                                            idx)
-        
-        # Prepare dictionary for return
-        return_dict = {}    
-        return_dict.update(kwargs)          # keep passed kwargs
-        return_dict['frame'] = img_proc     # overwrite frame with result
-        return_dict['idx'] = idx_filt       # overwrite idx with result
-                
-        return return_dict
-    
-    
 
-    
-    def reset(self):
-        """
-        
-        """
-                
-        self.cv_preproc_engine = \
-            cv2.htpa.PreprocEngAWA(self.SensorType, self.K, self.S, 
-                                   self.a, self.eps)
- 
+        frame = frame.astype(np.uint16).reshape(self._tparray._npsize)
+        idx_filt, img_proc = self.filter(frame, idx)
+
+        return_dict = {}
+        return_dict.update(kwargs)
+        return_dict['frame'] = img_proc
+        return_dict['idx'] = idx_filt
+
+        return return_dict
+
 class BackgroundSub(PreprocEngine):
     """Maintains and updates a running background image, and performs
     background subtraction on incoming frames.

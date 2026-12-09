@@ -14,7 +14,7 @@ import cv2
 import pandas as pd
 
 
-from .misc import pd_to_cv2_htpa_DataFrame, cv2_to_pd_DataFrame
+from . import boxes
 from .sklearn_portable_classifiers import model_from_dict, read_box_pose_classifier_json
 
 from hsdetect import Engine
@@ -101,12 +101,6 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         self.coef = kwargs.pop('coef',np.array([]))
         self.intercept = kwargs.pop('intercept',np.array([]))
         self.label = kwargs.pop('label',np.array([0,1]))
-
-        # Without coefficients there is nothing to classify with
-        if len(self.coef) != 0:
-            self.initialize_cpp_instance()
-
-        return None
     
     @property
     def decision_boundary(self):
@@ -150,56 +144,31 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
     def label(self,label:np.ndarray):
         self._label = np.asarray(label,dtype=int).flatten()
 
-    def initialize_cpp_instance(self):
-        self.cv_classifier_engine = cv2.htpa.ClassEngLinSVM(self.decision_boundary,
-                                                            self.n_class,
-                                                            self.n_feature,
-                                                            self.coef,
-                                                            self.intercept.item(),
-                                                            self.label)
-
     def predict(self,
                 X:np.ndarray,
                 bboxes : pd.Series | pd.DataFrame):
-        
-        # Cast X to proper datatype
-        X = X.astype(np.float32)
-        
-        # Check type of annotation and cast if necessary
-        if not isinstance(bboxes, cv2.htpa.DataFrame):
-            bboxes_cpp = pd_to_cv2_htpa_DataFrame(bboxes)
-        else:
-            bboxes_cpp = bboxes
-                    
-        # Apply decision function
-        bboxes_pred = self.decision_function(X,
-                                             bboxes_cpp)
-        
-        return bboxes_pred
-        
-        
-        
-        
+        return self.decision_function(X, bboxes)
+
     def decision_function(self,
                           X : np.ndarray,
                           bboxes : pd.Series | pd.DataFrame):
-        
-        # Cast X to proper datatype
-        X = X.astype(np.float32)
-        
-        # Check type of annotation and cast if necessary
-        if not isinstance(bboxes, cv2.htpa.DataFrame):
-            bboxes_cpp = pd_to_cv2_htpa_DataFrame(bboxes)
-        else:
-            bboxes_cpp = bboxes
-        
-        if hasattr(self, 'cv_classifier_engine'):
-            bboxes_pred_cpp  = self.cv_classifier_engine.process(X,bboxes_cpp)
-            bboxes_pred = cv2_to_pd_DataFrame(bboxes_pred_cpp)
-            return bboxes_pred
-        else:
+        """
+        Detection DataFrame of bboxes with score = X @ coef + intercept and
+        label[1] where score >= decision_boundary, label[0] otherwise.
+        Returns None without coefficients.
+        """
+        if len(self.coef) == 0:
             return None
-        
+
+        X = np.asarray(X, np.float32).reshape(len(bboxes), -1)
+        score = (X * self.coef).sum(axis=1) + np.float32(self.intercept.item())
+
+        bboxes_pred = boxes.to_detect_frame(bboxes)
+        bboxes_pred['score'] = score.astype(np.float64)
+        bboxes_pred['label'] = np.where(score < np.float32(self.decision_boundary),
+                                        self.label[0], self.label[1])
+        return bboxes_pred
+
 
 # ---------------------------------------------------------------------------
 # Helpers for BoxPoseClassifier
@@ -342,9 +311,7 @@ class BoxPoseClassifier(ClassifierEngine):
     def _to_pandas(bboxes) -> pd.DataFrame:
         if isinstance(bboxes, pd.Series):        # a single box
             return bboxes.to_frame().T
-        if isinstance(bboxes, pd.DataFrame):
-            return bboxes.copy()
-        return cv2_to_pd_DataFrame(bboxes)       # cv2.htpa.DataFrame
+        return pd.DataFrame(bboxes).copy()
 
     def features_from_bboxes(self, bboxes) -> tuple:
         """

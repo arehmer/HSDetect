@@ -10,8 +10,6 @@ import numpy as np
 
 import pandas as pd
 
-from .misc import pd_to_cv2_htpa_DataFrame, pd_to_cv2_htpa_row_detect
-
 from hsdetect import Engine
 
 
@@ -57,53 +55,30 @@ class FeatureEngine(Engine):
                      img:np.ndarray,
                      mask:np.ndarray,
                      bboxes:pd.DataFrame | pd.Series)->np.ndarray:
-        
-        # Cast img to proper type
+        """Feature matrix (n_boxes, n_features) float32 of the boxes in img."""
         img = img.astype(np.uint16)
-        
-        # Check type of annotation and cast if necessary
-        if not isinstance(bboxes, cv2.htpa.DataFrame):
-            bboxes_cpp = pd_to_cv2_htpa_DataFrame(bboxes)
-        else:
-            bboxes_cpp = bboxes
+        if isinstance(bboxes, pd.Series):
+            bboxes = bboxes.to_frame().T
 
-        # Apply process() method of Cpp class FeatEngHOG
-        X_feat = self.cv_feature_engine.process(img,
-                                                mask,
-                                                bboxes_cpp)
-        
-                
+        X_feat = np.zeros((len(bboxes), self.n_features()), np.float32)
+        for r, (xtl, ytl, w, h) in enumerate(
+                bboxes[['xtl', 'ytl', 'w', 'h']].to_numpy(np.int64)):
+            X_feat[r] = self.process_roi(img[ytl:ytl + h, xtl:xtl + w],
+                                         mask[ytl:ytl + h, xtl:xtl + w])
         return X_feat
-    
+
     def get_features_roi(self,
                          roi:np.ndarray,
                          roi_mask:np.ndarray,
-                         roi_annot:pd.DataFrame | pd.Series)->np.ndarray:
-        
+                         roi_annot:pd.DataFrame | pd.Series = None)->np.ndarray:
+        """Feature vector (1, n_features) float32 of a single region."""
         if not roi.dtype == np.uint16:
             raise TypeError('roi is not type uint16')
-            
-            if not roi_mask.dtype == np.uint8:
-                raise TypeError('roi_mask is not type uint8')
-        
-        if not (isinstance(roi_annot,pd.DataFrame) or
-                isinstance(roi_annot,pd.Series) or
-                isinstance(roi_annot,cv2.htpa.row_detect)):
-            raise TypeError('roi has wrong type')
-        
-        # Check type of annotation and cast if necessary
-        if not isinstance(roi_annot, cv2.htpa.DataFrame):
-            bboxes_cv = pd_to_cv2_htpa_row_detect(roi_annot)
-        else:
-            bboxes_cv = roi_annot
-            
-        # Apply process() method of Cpp class FeatEngHOG
-        x_feat = self.cv_feature_engine.process_roi(roi,
-                                                    roi_mask,
-                                                    bboxes_cv)
-        
-        return x_feat
-        
+        return self.process_roi(roi, roi_mask).reshape(1, -1)
+
+    def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
+        raise NotImplementedError()
+
     def save(self):
         '''
         Returns all non-private an non-builtin attributes of this class
@@ -185,9 +160,6 @@ class FeatureEngineEnsemble(FeatureEngine):
         self.engine5 = attr_dict.pop('engine5',None)
 
         
-        # Initialize cpp instance
-        self.initialize_cpp_instance()
-
     @property
     def engine1(self):
         return self._engine1
@@ -224,31 +196,16 @@ class FeatureEngineEnsemble(FeatureEngine):
         self._engine5 = self._init_engine(engine)
     
     
-    def initialize_cpp_instance(self):
-        
-        # Create a list with all engines
-        engines = [self.engine1,
-                   self.engine2,
-                   self.engine3,
-                   self.engine4,
-                   self.engine5] 
-        
-        # Loop through all python instances, extract their C++ instances if
-        # available and pass to C++
-        cv_instances = []
-        
-        for eng in engines:
-            if eng is not None:
-                cv_instances.append(eng.cv_feature_engine)
-            else:
-                cv_instances.append(None)
-        
-        self.cv_feature_engine = cv2.htpa.FeatureEngineEnsemble(cv_instances[0],
-                                                                cv_instances[1],
-                                                                cv_instances[2],
-                                                                cv_instances[3],
-                                                                cv_instances[4])
-        
+    def engines(self):
+        return [e for e in (self.engine1, self.engine2, self.engine3,
+                            self.engine4, self.engine5) if e is not None]
+
+    def n_features(self):
+        return sum(e.n_features() for e in self.engines())
+
+    def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
+        return np.concatenate([e.process_roi(roi, roi_mask) for e in self.engines()])
+
     def _init_engine(self,engine):
         
         if engine is None:
@@ -357,9 +314,6 @@ class FeatEngHOG(FeatureEngine):
         self.signedGradient  = attr_dict.pop('signedGradient',True)
         self.n_padding  = attr_dict.pop('n_padding',0)
         
-        # Initialize FeatEngHOG from OpenCV
-        self.initialize_cpp_instance()
-        
     @property
     def dw_size(self):
         return self._dw_size
@@ -409,16 +363,30 @@ class FeatEngHOG(FeatureEngine):
     def n_padding(self,n_padding:int):
         self._n_padding = n_padding
         
-    def initialize_cpp_instance(self):
-        
-        self.cv_feature_engine = cv2.htpa.FeatEngHOG(self.SensorType,
-                                                     self.dw_size,
-                                                     self.cell_size,
-                                                     self.block_size,
-                                                     self.block_stride,
-                                                     self.n_bins,
-                                                     self.signedGradient,
-                                                     self.n_padding)
+    def _hog(self):
+        params = (tuple(self.dw_size), self.block_size, self.block_stride,
+                  self.cell_size, self.n_bins, bool(self.signedGradient))
+        if getattr(self, '_hog_params', None) != params:
+            for size in (self.cell_size, self.block_size, self.block_stride):
+                if size % 2 != 0:
+                    raise ValueError('cell_size, block_size and block_stride must be even.')
+            self._hog_desc = cv2.HOGDescriptor(
+                tuple(self.dw_size), (self.block_size, self.block_size),
+                (self.block_stride, self.block_stride),
+                (self.cell_size, self.cell_size), self.n_bins,
+                1, -1, cv2.HOGDescriptor_L2Hys, 0.2, False, 64,
+                bool(self.signedGradient))
+            self._hog_params = params
+        return self._hog_desc
+
+    def n_features(self):
+        return int(self._hog().getDescriptorSize())
+
+    def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
+        """HOG of the region resized to dw_size and min-max scaled to 0..255."""
+        roi = cv2.resize(roi, tuple(self.dw_size))
+        roi = cv2.normalize(roi, None, 0, 255, cv2.NORM_MINMAX, cv2.CV_8U)
+        return self._hog().compute(roi).reshape(-1)
 
 class FeatEngHist(FeatureEngine):
     
@@ -434,9 +402,6 @@ class FeatEngHist(FeatureEngine):
         self.dKEnd = attr_dict.pop('dKEnd',0)
         self.RoINorm = attr_dict.pop('RoINorm',0)
         self.HistNorm = attr_dict.pop('HistNorm',0)
-        
-        # Initialize FeatEngDetWinIoU from OpenCV
-        self.initialize_cpp_instance()
 
     @property
     def N(self):
@@ -473,13 +438,28 @@ class FeatEngHist(FeatureEngine):
     def HistNorm(self,HistNorm:bool):
         self._HistNorm = HistNorm
         
-    def initialize_cpp_instance(self):
-        
-        self.cv_feature_engine = cv2.htpa.FeatEngHist(N = self.N,
-                                                      dKStart = self.dKStart,
-                                                      dKEnd = self.dKEnd,
-                                                      RoINorm = self.RoINorm,
-                                                      HistNorm = self.HistNorm)         
+    def n_features(self):
+        return int(self.N)
+
+    def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
+        """
+        Histogram with N bins of the region, either min-max scaled to 0..255
+        (RoINorm) or over dKStart..dKEnd. With HistNorm the histogram is
+        divided by its sum and square-rooted.
+        """
+        if self.RoINorm:
+            img = cv2.normalize(roi, None, 0, 255, cv2.NORM_MINMAX, cv2.CV_8U)
+            hist_range = [0, 256]
+        else:
+            img = roi.astype(np.float32)
+            hist_range = [float(self.dKStart), float(self.dKEnd + 1)]
+        hist = cv2.calcHist([img], [0], None, [int(self.N)], hist_range).reshape(-1)
+
+        if self.HistNorm:
+            l1 = float(hist.sum())
+            if l1 >= np.finfo(np.float64).eps:
+                hist = np.sqrt(hist / np.float32(l1))
+        return hist
 
 class FeatEngStat(FeatureEngine):
     
@@ -496,10 +476,6 @@ class FeatEngStat(FeatureEngine):
         self.peccentr = attr_dict.pop('peccentr',0)
         self.pelong = attr_dict.pop('pelong',0)
         self.piso = attr_dict.pop('piso',0)
-        
-        # Initialize FeatEngDetWinIoU from OpenCV
-        self.initialize_cpp_instance()
-        
 
     @property
     def pmin(self):
@@ -548,11 +524,52 @@ class FeatEngStat(FeatureEngine):
     def piso(self, piso: bool):
         self._piso = piso
         
-    def initialize_cpp_instance(self):
-        
-        self.cv_feature_engine = cv2.htpa.FeatEngStat(pmin = self.pmin,
-                                                      pmax = self.pmax,
-                                                      pcenter = self.pcenter,
-                                                      peccentr = self.peccentr,
-                                                      pelong = self.pelong,
-                                                      piso = self.piso)
+    def n_features(self):
+        return int(bool(self.pmin) + bool(self.pmax) + 2 * bool(self.pcenter)
+                   + bool(self.peccentr) + bool(self.pelong) + bool(self.piso))
+
+    def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
+        """
+        Min and max value, intensity weighted center relative to the region
+        size and eccentricity, elongation and isotropy from the eigenvalues
+        of the intensity weighted covariance (intensities minus minimum).
+        """
+        eps = np.finfo(np.float64).eps
+        vmin, vmax = float(roi.min()), float(roi.max())
+        x = []
+        if self.pmin:
+            x.append(vmin)
+        if self.pmax:
+            x.append(vmax)
+
+        m = cv2.moments(roi.astype(np.float64) - vmin, False)
+        if self.pcenter:
+            cx = cy = 0.0
+            if abs(m['m00']) > eps:
+                cx = m['m10'] / m['m00'] / roi.shape[1]
+                cy = m['m01'] / m['m00'] / roi.shape[0]
+            x += [cx, cy]
+
+        lambda0 = lambda1 = 0.0
+        if self.peccentr or self.pelong or self.piso:
+            with np.errstate(divide='ignore', invalid='ignore'):
+                cov = np.array([[m['mu20'], m['mu11']],
+                                [m['mu11'], m['mu02']]]) / m['m00']
+            if np.all(np.isfinite(cov)):
+                _, ev, _ = cv2.eigen(cov)
+                lambda0, lambda1 = float(ev[0, 0]), float(ev[1, 0])
+
+        eccentricity = elongation = isotropy = 0.0
+        if lambda0 > eps:
+            ratio = lambda1 / lambda0
+            eccentricity = np.sqrt(1.0 - ratio)
+            elongation = lambda0 / lambda1 if lambda1 > eps else 0.0
+            isotropy = ratio
+        if self.peccentr:
+            x.append(eccentricity)
+        if self.pelong:
+            x.append(elongation)
+        if self.piso:
+            x.append(isotropy)
+
+        return np.array(x, np.float32)

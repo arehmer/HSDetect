@@ -4,18 +4,18 @@ Created on Tue Nov 21 11:30:01 2023
 
 @author: rehmer
 """
-import time
+import copy
+import json
+import random
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
-import cv2
-from pathlib import Path
-import json 
-import time
 
-import hsdetect
 from hsdetect.cv.detectors import Detector,build_detector
 from hsdetect.cv.trackers import Tracker,build_tracker
-from . import misc
+from hsdetect.cv.proposal_engines import BackSub
+from . import boxes
 
 from hsdetect import Engine
 
@@ -72,34 +72,23 @@ class Tracktor(Engine):
         use_gt = kwargs.pop('use_gt',False)
         
         frame = frame.astype(np.uint16)
-        
-        det_cv, frame_pre = self.cv_tracktor.process(frame,
-                                                     idx)
-        
-        # Convert to pd.DataFrame
-        det = misc.cv2_dfTrack_to_pd_DataFrame(det_cv)
-                    
-        # Name index "id" for compatiblity with all other classes
+
+        det, frame_pre = self.track(frame, idx)
         det.index.rename('id',inplace=True)
 
-        # Prepare dictionary for return
         return_dict = {'frame_pre':frame_pre,
                        'idx_pre':None,
                        'detections': det}
-        
+
         # Add background to return dict if BackSub is applied
         proposal_engine = self.detector.proposal_engine
-        if isinstance(proposal_engine, hsdetect.cv.proposal_engines.BackSub):
-            return_dict['bg'] = \
-                proposal_engine.cv_proposal_engine._bg
-            return_dict['bg_mask'] = \
-                proposal_engine.cv_proposal_engine._bg_mask
+        if isinstance(proposal_engine, BackSub):
+            return_dict['bg'] = proposal_engine._bg
+            return_dict['bg_mask'] = proposal_engine._bg_mask
                 
         # If the ProposalEngine uses background subtraction, update the 
         # background
-        proposal_engine = self.detector.proposal_engine
-        
-        if isinstance(proposal_engine, hsdetect.cv.proposal_engines.BackSub):
+        if isinstance(proposal_engine, BackSub):
             if update_bg:
                 # Use the given annotations background updating
                 if use_gt:
@@ -172,26 +161,179 @@ class HSv01(Tracktor):
         self.strikes_lim = attr_dict.pop('strikes_lim',30)                      # maximal number of strikes (detections below score_lim_active) in a row before track is deleted
         self.score_lim_del = attr_dict.pop('score_lim_del',-1.5)                # If any track gets a score below this value, it is instantly deleted whatever the number of strikes
         self.alpha = attr_dict.pop('alpha',2)                                   #  Weight for pixels in blocks in qmodel that are outside the mask from 0, ..., 10
+
+        if not self.s_active <= self.s_init:
+            raise ValueError('s_active needs to be equal or less than s_init!')
+        if not self.score_lim_del <= self.s_active:
+            raise ValueError('score_lim_del needs to be equal or less than s_active!')
+
+        self.reset()
         
-        self.initialize_cpp_instance()
-        
-    def initialize_cpp_instance(self):
-        
-        self.cv_tracktor = cv2.htpa.HSv01(self.detector.cv_detector,
-                                          self.tracker.cv_tracker,
-                                          self.s_active,
-                                          self.s_init,
-                                          self.N_init,
-                                          self.IoU_active,
-                                          self.IoU_init,
-                                          self.IoU_redundant,
-                                          self.strikes_lim,
-                                          self.score_lim_del,
-                                          self.alpha)
-        
-  
-    
-    
+    def reset(self):
+        """Removes all tracks."""
+        self._tracks = []           # list of dicts with the columns of boxes.TRACK_COLUMNS
+        self._trackers = {}         # track id -> Tracker
+        self._rng = random.Random()
+
+    def track(self, frame:np.ndarray, idx:int) -> tuple[pd.DataFrame, np.ndarray]:
+        """
+        One step of the tracktor:
+
+        1. Preprocess the frame.
+        2. Move every track with its tracker, drop tracks smaller than 2x2.
+        3. Score the tracks with the classifier. A tentative track becomes
+           confirmed after N_init scores >= s_init and is dropped at a lower
+           score. A confirmed track gets a strike for a score < s_active and
+           is dropped after strikes_lim strikes or a score < score_lim_del.
+           Of two tracks enclosing each other or overlapping with
+           IoU >= IoU_redundant the smaller or lower scored one is dropped.
+        4. Detect. A detection with IoU >= IoU_active to a track and a higher
+           score replaces it, a detection with IoU < IoU_init to all tracks
+           and score > s_init starts a new tentative track.
+
+        Returns the tracks and the preprocessed frame.
+        """
+        pre = self.detector.preproc_engine.process({'frame': frame, 'idx': idx})
+        frame_pre, idx_pre = pre['frame'], pre['idx']
+
+        self._apply_trackers(frame_pre)
+        self._tracks = [t for t in self._tracks if t['w'] >= 2 and t['h'] >= 2]
+        self._score_tracks(frame_pre)
+        self._treat_tentative_tracks()
+        self._treat_active_tracks()
+        self._delete_redundant_tracks()
+
+        detections = boxes.to_track_frame(self.detector.detect(frame_pre, idx_pre))
+        init_tracks, tp_tracks = self._assign_detections_to_tracks(
+            detections.to_dict('records'))
+        for track in init_tracks:
+            track_id = self._unique_track_id()
+            track['track'] = track_id
+            track['idx'] = track_id
+            track['pos_detections'] = 1
+            self._add_track(frame_pre, track)
+        for track in tp_tracks:
+            self._tracks = [t for t in self._tracks if t['track'] != track['track']]
+            self._add_track(frame_pre, track)
+
+        for track in self._tracks:
+            track['image_id'] = idx_pre
+        self._trackers = {t['track']: self._trackers[t['track']] for t in self._tracks}
+
+        return boxes.to_track_frame(pd.DataFrame(self._tracks)), frame_pre
+
+    def _add_track(self, frame:np.ndarray, track:dict):
+        tracker = copy.deepcopy(self.tracker)
+        tracker.init_target(frame, (track['xtl'], track['ytl'], track['w'], track['h']))
+        self._tracks.append(track)
+        self._trackers[track['track']] = tracker
+
+    def _apply_trackers(self, frame:np.ndarray):
+        for track in self._tracks:
+            box = (track['xtl'], track['ytl'], track['xbr'], track['ybr'])
+            xtl, ytl, xbr, ybr = self._trackers[track['track']].track_box(frame, box)
+            track.update(xtl=xtl, ytl=ytl, xbr=xbr, ybr=ybr,
+                         w=xbr - xtl, h=ybr - ytl)
+
+    def _score_tracks(self, frame:np.ndarray):
+        if len(self._tracks) == 0:
+            return
+        tracks = boxes.to_detect_frame(pd.DataFrame(self._tracks))
+        mask = np.ones(frame.shape, np.uint8)
+        scored = self.detector.SubDetector.process_rois(frame, mask, tracks)
+        for track, score in zip(self._tracks, scored['score']):
+            track['score'] = float(score)
+
+    def _treat_tentative_tracks(self):
+        kept = []
+        for track in self._tracks:
+            if not track['confirmed']:
+                track['label'] = 1
+                if track['score'] < self.s_init:
+                    continue
+                track['pos_detections'] += 1
+                if track['pos_detections'] >= self.N_init:
+                    track['confirmed'] = True
+            kept.append(track)
+        self._tracks = kept
+
+    def _treat_active_tracks(self):
+        kept = []
+        for track in self._tracks:
+            if track['confirmed']:
+                track['label'] = 1
+                if track['score'] < self.score_lim_del:
+                    continue
+                if track['score'] < self.s_active:
+                    track['strikes'] += 1
+                if track['strikes'] >= self.strikes_lim:
+                    continue
+                if track['score'] >= self.s_active:
+                    track['strikes'] = 0
+            kept.append(track)
+        self._tracks = kept
+
+    def _delete_redundant_tracks(self):
+        n = len(self._tracks)
+        if n < 2:
+            return
+        b = np.array([[t['xtl'], t['ytl'], t['xbr'], t['ybr']] for t in self._tracks])
+        iou = boxes.box_IoU(b, b)
+        delete = [False] * n
+        for i in range(n):
+            if delete[i]:
+                continue
+            for j in range(i + 1, n):
+                if delete[j]:
+                    continue
+                i_encloses_j = np.all(b[j, :2] >= b[i, :2]) and np.all(b[j, 2:] <= b[i, 2:])
+                j_encloses_i = np.all(b[i, :2] >= b[j, :2]) and np.all(b[i, 2:] <= b[j, 2:])
+                if i_encloses_j:
+                    delete[j] = True
+                    continue
+                if j_encloses_i:
+                    delete[i] = True
+                    break
+                if iou[i, j] >= np.float32(self.IoU_redundant):
+                    if self._tracks[i]['score'] < self._tracks[j]['score']:
+                        delete[i] = True
+                        break
+                    delete[j] = True
+        self._tracks = [t for t, d in zip(self._tracks, delete) if not d]
+
+    def _assign_detections_to_tracks(self, detections:list) -> tuple[list, list]:
+        """Detections that start new tracks and detections that replace
+        existing tracks."""
+        if self._tracks and detections:
+            b_det = np.array([[d['xtl'], d['ytl'], d['xbr'], d['ybr']] for d in detections])
+            b_trk = np.array([[t['xtl'], t['ytl'], t['xbr'], t['ybr']] for t in self._tracks])
+            iou = boxes.box_IoU(b_det, b_trk)
+            for det, row in zip(detections, iou):
+                k = int(np.argmax(row))
+                if row[k] > 0:
+                    track = self._tracks[k]
+                    det.update(IoU_max=float(row[k]), IoU_idxmax=k,
+                               idx=track['idx'], track=track['track'],
+                               confirmed=track['confirmed'], label=track['label'])
+
+        init_tracks, tp_tracks = [], []
+        for det in detections:
+            if det['score'] < self.s_active:
+                continue
+            if (det['IoU_max'] >= np.float32(self.IoU_active)
+                    and det['score'] > self._tracks[det['IoU_idxmax']]['score']):
+                tp_tracks.append(det)
+            if det['IoU_max'] < np.float32(self.IoU_init) and det['score'] > self.s_init:
+                init_tracks.append(det)
+        return init_tracks, tp_tracks
+
+    def _unique_track_id(self) -> int:
+        used = {t['track'] for t in self._tracks}
+        while True:
+            track_id = self._rng.randint(1, 100)
+            if track_id not in used:
+                return track_id
+
     @property
     def detector(self):
         return self._detector
