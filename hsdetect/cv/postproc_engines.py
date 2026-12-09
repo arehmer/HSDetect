@@ -15,8 +15,6 @@ import pandas as pd
 from hspy.tparray import TPArray
 
 # from .gradient import  ConvolutionFilter
-# from hsdetect.cv.misc import pd_IoU 
-# from eval_measures import IoU
 
 from hsdetect import Engine
 from hsdetect.cv import boxes

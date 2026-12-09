@@ -8,9 +8,8 @@ Created on Fri May 24 10:11:20 2024
 import numpy as np
 import pandas as pd
 
-# from hsdetect.cv import cpp_wrapper
 from hspy.tparray import TPArray
-from hsdetect.cv import misc, boxes
+from hsdetect.cv import boxes
 import cv2
 
 from hsdetect import Engine
@@ -37,14 +36,7 @@ def get_classes():
 
 
 class ProposalEngine(Engine):
-    
-    cv_datatypes = {'idx':'int32','xtl':'int32','ytl':'int32',
-                    'xbr':'int32','ybr':'int32','w':'int32',
-                    'h':'int32','score':'float64','track':'int32',
-                    'strikes':'int32','label':'int32',
-                    'IoU_max':'float64','IoU_idxmax':'int32',
-                    'detector_idx':'int32','image_id':'int32'}
-    
+
     def __init__(self,SensorType:int,**attr_dict):
         
         self.SensorType = SensorType
@@ -141,14 +133,11 @@ class ProposalEngine(Engine):
 
     def propose(self, frame: np.ndarray, idx: int) -> pd.DataFrame:
         """Proposals for one uint16 frame as detection DataFrame."""
-        return misc.cv2_to_pd_DataFrame(self.cv_proposal_engine.process(frame, idx))
+        raise NotImplementedError()
 
     def has_bbox_regression(self):
-        if self.cv_proposal_engine.has_bbox_regression():
-            return True
-        else:
-            return False
-        
+        return False
+
     def save(self):
         '''
         Returns all non-private an non-builtin attributes of this class
@@ -179,16 +168,8 @@ class ProposalEngine(Engine):
         return attr_dict
     
     def reset(self):
-        """
-        Call reset() method of cv_proposal_engine
-
-        Returns
-        -------
-        None.
-
-        """
-        
-        self.cv_proposal_engine.reset()
+        """Resets the internal state, e.g. the previous frame."""
+        pass
 
 class ProposalEngineEnsemble(ProposalEngine):
     
@@ -206,10 +187,6 @@ class ProposalEngineEnsemble(ProposalEngine):
         self.engine3 = attr_dict.pop('engine3',None)
         self.engine4 = attr_dict.pop('engine4',None)
         self.engine5 = attr_dict.pop('engine5',None)
-
-        
-        # Initialize cpp instance
-        self.initialize_cpp_instance()
 
     @property
     def engine1(self):
@@ -247,31 +224,24 @@ class ProposalEngineEnsemble(ProposalEngine):
         self._engine5 = self._init_engine(engine)
     
     
-    def initialize_cpp_instance(self):
-        
-        # Create a list with all engines
-        engines = [self.engine1,
-                   self.engine2,
-                   self.engine3,
-                   self.engine4,
-                   self.engine5] 
-        
-        # Loop through all python instances, extract their C++ instances if
-        # available and pass to C++
-        cv_instances = []
-        
-        for eng in engines:
-            if eng is not None:
-                cv_instances.append(eng.cv_proposal_engine)
-            else:
-                cv_instances.append(None)
-        
-        self.cv_proposal_engine = cv2.htpa.ProposalEngineEnsemble(cv_instances[0],
-                                                                     cv_instances[1],
-                                                                     cv_instances[2],
-                                                                     cv_instances[3],
-                                                                     cv_instances[4])
-        
+    def engines(self) -> list:
+        return [eng for eng in (self.engine1, self.engine2, self.engine3,
+                                self.engine4, self.engine5) if eng is not None]
+
+    def propose(self, frame: np.ndarray, idx: int) -> pd.DataFrame:
+        """Proposals of all engines, concatenated."""
+        props = [eng.propose(frame, idx) for eng in self.engines()]
+        props = boxes.to_detect_frame(pd.concat(props) if props else None)
+        props['idx'] = np.arange(len(props))
+        return props
+
+    def has_bbox_regression(self):
+        return any(eng.has_bbox_regression() for eng in self.engines())
+
+    def reset(self):
+        for eng in self.engines():
+            eng.reset()
+
     def _init_engine(self,engine):
         
         if engine is None:
@@ -395,22 +365,20 @@ class ProposalEngineBBoxRegression(ProposalEngine):
     def bbox_inter(self,bbox_inter:int):
         self._bbox_inter = bbox_inter
         
-    def initialize_cpp_instance(self):
-        raise Exception('This method must be overwritten by the child class.')
-
-    def reset(self):
-
-        self.initialize_cpp_instance()
-
     def has_bbox_regression(self):
         return bool(np.any(self.bbox_coef != 0) or np.any(self.bbox_inter != 0))
 
-    def finalize_proposals(self, proposals: pd.DataFrame) -> pd.DataFrame:
-        """Size filter, bounding box regression and padding of proposals."""
+    def filter_by_size(self, proposals: pd.DataFrame) -> pd.DataFrame:
+        """Keeps proposals within min_size and max_size if filter_size is set."""
         if self.filter_size:
             w_ok = proposals['w'].between(self.min_size[0], self.max_size[0])
             h_ok = proposals['h'].between(self.min_size[1], self.max_size[1])
             proposals = proposals.loc[w_ok & h_ok].reset_index(drop=True)
+        return proposals
+
+    def finalize_proposals(self, proposals: pd.DataFrame) -> pd.DataFrame:
+        """Size filter, bounding box regression and padding of proposals."""
+        proposals = self.filter_by_size(proposals)
         if self.has_bbox_regression():
             proposals = self.apply_regression_model(proposals)
         if self.n_padding != 0:
@@ -473,28 +441,72 @@ class PropGenDiffplusDOG(ProposalEngineBBoxRegression):
         self.dog_region = attr_dict.pop('dog_region',3)
         self.intensity_weight = attr_dict.pop('intensity_weight',3)
 
-        # Initialize cpp instance
-        self.initialize_cpp_instance()
+        self.reset()
 
-    def initialize_cpp_instance(self):
-        
-        self.cv_proposal_engine = cv2.htpa.PropGenDiffplusDOG(self.SensorType,
-                                                                self.n_padding,
-                                                                self.filter_size,
-                                                                self.min_size,
-                                                                self.max_size,
-                                                                self.mask,
-                                                                self.movement_thresh,
-                                                                self.connectivity,
-                                                                self.area_thresh,
-                                                                self.sigma1,
-                                                                self.sigma2,
-                                                                self.kernel_size,
-                                                                self.dog_thresh,
-                                                                self.dog_region,
-                                                                self.bbox_coef,
-                                                                self.bbox_inter)
-    
+    def reset(self):
+        self._prev_frame = np.zeros(self.mask.shape, np.uint16)
+
+    def propose(self, frame: np.ndarray, idx: int) -> pd.DataFrame:
+        """
+        Boxes of moving regions (difference to the previous frame) and boxes
+        of warm blobs (difference of Gaussians) around them, each extended by
+        the enclosing boxes of their hierarchical clustering.
+        """
+        moving = self.filter_by_size(self._to_frame(self._movement_boxes(frame), idx))
+        blobs = self.filter_by_size(self._to_frame(self._dog_boxes(frame, moving), idx))
+        proposals = boxes.to_detect_frame(pd.concat([moving, blobs]))
+        proposals['idx'] = np.arange(len(proposals))
+        return self.finalize_proposals(proposals)
+
+    @staticmethod
+    def _to_frame(corners: np.ndarray, idx: int) -> pd.DataFrame:
+        return boxes.to_detect_frame(pd.DataFrame({
+            'idx': np.arange(len(corners)),
+            'xtl': corners[:, 0], 'ytl': corners[:, 1],
+            'xbr': corners[:, 2], 'ybr': corners[:, 3],
+            'w': corners[:, 2] - corners[:, 0], 'h': corners[:, 3] - corners[:, 1],
+            'image_id': idx}))
+
+    def _movement_boxes(self, frame: np.ndarray) -> np.ndarray:
+        """Clustered boxes of the connected components with at least
+        area_thresh pixels where |frame - previous frame| > movement_thresh
+        inside the mask."""
+        moving = (cv2.absdiff(frame, self._prev_frame) > self.movement_thresh) & (self.mask > 0)
+        self._prev_frame = frame.copy()
+        _, _, stats, _ = cv2.connectedComponentsWithStats(moving.astype(np.uint8),
+                                                          connectivity=self.connectivity)
+        stats = stats[1:]
+        stats = stats[stats[:, cv2.CC_STAT_AREA] >= self.area_thresh]
+        corners = np.column_stack([stats[:, 0], stats[:, 1],
+                                   stats[:, 0] + stats[:, 2], stats[:, 1] + stats[:, 3]])
+        return boxes.cluster_boxes(corners)
+
+    def _dog_boxes(self, frame: np.ndarray, rois: pd.DataFrame) -> np.ndarray:
+        """Clustered bounding boxes of the outer contours where the difference
+        of Gaussians exceeds dog_thresh, searched in every RoI enlarged by
+        dog_region."""
+        if len(rois) == 0:
+            return np.zeros((0, 4), np.int64)
+        h, w = frame.shape
+        ksize = (self.kernel_size, self.kernel_size)
+        heavy = cv2.GaussianBlur(frame, ksize, self.sigma1)
+        less = cv2.GaussianBlur(frame, ksize, self.sigma2) if self.sigma2 != 0 else frame
+        binary = np.where(cv2.subtract(less, heavy) > self.dog_thresh, 255, 0).astype(np.uint8)
+
+        r = self.dog_region
+        out = []
+        for xtl, ytl, xbr, ybr in rois[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy():
+            x0, y0 = max(0, xtl - r), max(0, ytl - r)
+            x1, y1 = min(w, xbr + r), min(h, ybr + r)
+            contours, _ = cv2.findContours(np.ascontiguousarray(binary[y0:y1, x0:x1]),
+                                           cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            rects = np.array([cv2.boundingRect(c) for c in contours], np.int64).reshape(-1, 4)
+            corners = np.column_stack([rects[:, 0] + x0, rects[:, 1] + y0,
+                                       rects[:, 0] + rects[:, 2] + x0,
+                                       rects[:, 1] + rects[:, 3] + y0])
+            out.append(boxes.cluster_boxes(corners))
+        return np.concatenate(out)
+
     @property
     def movement_thresh(self):
         return self._movement_thresh
@@ -549,7 +561,7 @@ class PropGenDiffplusDOG(ProposalEngineBBoxRegression):
         
     @property
     def dog_region(self):
-        return self._dog_thresh
+        return self._dog_region
     @dog_region.setter
     def dog_region(self,dog_region:int):
         self._dog_region = dog_region

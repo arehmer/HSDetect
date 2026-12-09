@@ -124,3 +124,173 @@ def filter_nested(df: pd.DataFrame) -> pd.DataFrame:
               (b[:, None, 2] <= b[None, :, 2]) & (b[:, None, 3] <= b[None, :, 3]))
     np.fill_diagonal(inside, False)
     return df.iloc[np.flatnonzero(~inside.any(axis=1))].reset_index(drop=True)
+
+
+class _MinHeap:
+    """Binary min-heap over the values A[0:n] that keeps A in place and
+    tracks positions, so that A[i] can be changed and the heap repaired."""
+
+    def __init__(self, A: list):
+        self.A = A
+        self.size = len(A)
+        self.I = list(range(self.size))     # heap position -> index into A
+        self.R = list(range(self.size))     # index into A -> heap position
+        for i in range(self.size // 2 - 1, -1, -1):
+            self._down(i)
+
+    def argmin(self) -> int:
+        return self.I[0]
+
+    def pop(self):
+        self.size -= 1
+        self.I[0] = self.I[self.size]
+        self.R[self.I[0]] = 0
+        self._down(0)
+
+    def update(self, i: int, val: float):
+        if val <= self.A[i]:
+            self.update_leq(i, val)
+        else:
+            self.update_geq(i, val)
+
+    def update_leq(self, i: int, val: float):
+        self.A[i] = val
+        self._up(self.R[i])
+
+    def update_geq(self, i: int, val: float):
+        self.A[i] = val
+        self._down(self.R[i])
+
+    def _h(self, k: int) -> float:
+        return self.A[self.I[k]]
+
+    def _swap(self, k: int, m: int):
+        I, R = self.I, self.R
+        I[k], I[m] = I[m], I[k]
+        R[I[k]], R[I[m]] = k, m
+
+    def _up(self, k: int):
+        while k > 0:
+            m = (k - 1) >> 1
+            if not self._h(k) < self._h(m):
+                break
+            self._swap(k, m)
+            k = m
+
+    def _down(self, k: int):
+        while True:
+            m = 2 * k + 1
+            if m >= self.size:
+                break
+            if self._h(m) >= self._h(k):
+                m += 1
+                if m >= self.size or self._h(m) >= self._h(k):
+                    break
+            elif m + 1 < self.size and self._h(m + 1) < self._h(m):
+                m += 1
+            self._swap(k, m)
+            k = m
+
+
+def _average_linkage(points: np.ndarray) -> list:
+    """
+    Average-linkage agglomerative clustering of points with Euclidean
+    distance (generic algorithm of fastcluster, same merge order and tie
+    breaking). Returns the N-1 merges as (node1, node2) pairs; the i-th merge
+    creates node N + i.
+    """
+    N = len(points)
+    diff = points[:, None, :] - points[None, :, :]
+    D = np.sqrt((diff ** 2).sum(axis=2)).tolist()   # only D[i][j], i < j, is used
+
+    mindist, n_nghbr = [], []
+    for i in range(N - 1):
+        row = D[i]
+        j_min = i + 1
+        for j in range(i + 2, N):
+            if row[j] < row[j_min]:
+                j_min = j
+        mindist.append(row[j_min])
+        n_nghbr.append(j_min)
+    heap = _MinHeap(mindist)
+
+    succ = list(range(1, N + 1)) + [0]
+    pred = [0] + list(range(N))
+    start = 0
+    row_repr = list(range(N))
+    members = [1] * N
+    merges = []
+
+    for step in range(N - 1):
+        idx1 = heap.argmin()
+        while mindist[idx1] < D[idx1][n_nghbr[idx1]]:
+            j = succ[idx1]
+            n_nghbr[idx1], best = j, D[idx1][j]
+            j = succ[j]
+            while j < N:
+                if D[idx1][j] < best:
+                    best, n_nghbr[idx1] = D[idx1][j], j
+                j = succ[j]
+            heap.update_geq(idx1, best)
+            idx1 = heap.argmin()
+        heap.pop()
+        idx2 = n_nghbr[idx1]
+
+        merges.append((row_repr[idx1], row_repr[idx2]))
+        size1, size2 = members[idx1], members[idx2]
+        members[idx2] += size1
+
+        if idx1 == start:
+            start = succ[idx1]
+        else:
+            succ[pred[idx1]] = succ[idx1]
+            pred[succ[idx1]] = pred[idx1]
+        succ[idx1] = 0
+        row_repr[idx2] = N + step
+
+        s = size1 / (size1 + size2)
+        t = size2 / (size1 + size2)
+        j = start
+        while j < idx1:
+            D[j][idx2] = s * D[j][idx1] + t * D[j][idx2]
+            if n_nghbr[j] == idx1:
+                n_nghbr[j] = idx2
+            j = succ[j]
+        while j < idx2:
+            D[j][idx2] = s * D[idx1][j] + t * D[j][idx2]
+            if D[j][idx2] < mindist[j]:
+                heap.update_leq(j, D[j][idx2])
+                n_nghbr[j] = idx2
+            j = succ[j]
+        if idx2 < N - 1:
+            j = succ[idx2]
+            n_nghbr[idx2] = j
+            D[idx2][j] = s * D[idx1][j] + t * D[idx2][j]
+            best = D[idx2][j]
+            j = succ[j]
+            while j < N:
+                D[idx2][j] = s * D[idx1][j] + t * D[idx2][j]
+                if D[idx2][j] < best:
+                    best, n_nghbr[idx2] = D[idx2][j], j
+                j = succ[j]
+            heap.update(idx2, best)
+
+    return merges
+
+
+def cluster_boxes(corners: np.ndarray) -> np.ndarray:
+    """
+    Hierarchical clustering of boxes by their centers (average linkage).
+    corners is an (n, 4) array xtl, ytl, xbr, ybr. Returns the boxes followed
+    by the n-1 enclosing boxes of every merge in the cluster tree.
+    """
+    corners = np.asarray(corners, np.int64).reshape(-1, 4)
+    if len(corners) < 2:
+        return corners
+    centers = 0.5 * (corners[:, :2] + corners[:, 2:]).astype(np.float64)
+    out = list(map(tuple, corners))
+    for a, b in _average_linkage(centers):
+        ra, rb = out[a], out[b]
+        out.append((min(ra[0], rb[0]), min(ra[1], rb[1]),
+                    max(ra[2], rb[2]), max(ra[3], rb[3])))
+    return np.array(out, np.int64)
