@@ -92,6 +92,14 @@ class Engine:
     pass
 
 
+def engine_class(name: str) -> type:
+    """Class of the engine called name."""
+    entry = _build_registry().get(name)
+    if entry is None:
+        raise Exception(f"Engine '{name}' not known in any module!")
+    return getattr(importlib.import_module(entry[0]), name)
+
+
 def build_engine(**kwargs):
     name = kwargs.get("name")
     if name is None:

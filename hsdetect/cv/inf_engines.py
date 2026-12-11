@@ -17,7 +17,9 @@ import re
 import sys
 from pathlib import Path
 
-from hsdetect import build_engine, Engine
+from hspy.tparray import TPArray
+
+from hsdetect import build_engine, engine_class, Engine
 
 logger = logging.getLogger(__name__)
 
@@ -93,9 +95,13 @@ class InferenceEngine:
     
     def __init__(self,**attr_dict:dict):
 
-        
+        if 'SensorType' not in attr_dict:
+            raise ValueError('InferenceEngine parameters need a SensorType.')
+        self._SensorType = attr_dict.pop('SensorType')
+        self._tparray = TPArray(SensorType=self._SensorType)
+
         # Store the list of engines as an attribute
-        self.engines = attr_dict.pop('engines',None)  
+        self.engines = attr_dict.pop('engines',None)
     
         # Make sure every passed engine is a valid engien
         self._check_engines()
@@ -121,8 +127,9 @@ class InferenceEngine:
         for engine in engines:
 
             if isinstance(engine,dict):
-                built_engines.append(build_engine(**engine))
+                built_engines.append(build_engine(**self._with_sensor_type(engine)))
             elif isinstance(engine,Engine):
+                self._check_sensor_type(engine.name, getattr(engine, 'SensorType', None))
                 built_engines.append(engine)
             else:
                 raise Exception(f'Engine {engine} not recognized.')
@@ -134,6 +141,37 @@ class InferenceEngine:
         self._build_inference_pipeline()
 
     @property
+    def SensorType(self) -> int:
+        """SensorType of the pipeline, passed to every engine that uses one."""
+        return self._SensorType
+
+    def _check_sensor_type(self, name: str, SensorType):
+        if SensorType is not None and SensorType != self.SensorType:
+            raise ValueError(f'Engine {name} has SensorType {SensorType}, '
+                             f'the pipeline has SensorType {self.SensorType}.')
+
+    def _with_sensor_type(self, params: dict) -> dict:
+        """Engine parameters with the pipeline's SensorType, if the engine
+        uses one."""
+        self._check_sensor_type(params['name'], params.get('SensorType'))
+        params = {k: v for k, v in params.items() if k != 'SensorType'}
+        if hasattr(engine_class(params['name']), 'SensorType'):
+            params['SensorType'] = self.SensorType
+        return params
+
+    def check_frame(self, frame: np.ndarray) -> np.ndarray:
+        """The frame as uint16 after checking that it is a numeric array of
+        the pipeline's sensor size."""
+        size = self._tparray._npsize
+        if not isinstance(frame, np.ndarray) or frame.shape != tuple(size):
+            shape = frame.shape if isinstance(frame, np.ndarray) else type(frame)
+            raise ValueError(f'Frame {shape} does not match the pipeline, which '
+                             f'expects {tuple(size)} for SensorType {self.SensorType}.')
+        if not np.issubdtype(frame.dtype, np.number):
+            raise TypeError(f'Frame has dtype {frame.dtype}, expected a numeric array.')
+        return frame.astype(np.uint16, copy=False)
+
+    @property
     def engine_names(self) -> list:
         """Names of this pipeline's engines, in the order they are executed.
 
@@ -142,13 +180,6 @@ class InferenceEngine:
         engine both in a built pipeline and in a saved parameter dict.
         """
         return list(self._inference_pipeline.keys())
-
-    def sensor_type(self) -> int:
-        """SensorType of the first engine that defines one."""
-        for engine in self.engines:
-            if getattr(engine, 'SensorType', None) is not None:
-                return engine.SensorType
-        raise ValueError('No engine of the pipeline defines a SensorType.')
 
     def get_engine(self, name: str) -> Engine:
         """Return the engine called `name`.
@@ -431,7 +462,9 @@ class InferenceEngine:
                     engines = attr_val
                     
                     for engine in engines:
-                        attr_dict['engines'].append(engine.save())
+                        params = engine.save()
+                        params.pop('SensorType', None)
+                        attr_dict['engines'].append(params)
                 
                 else:
                 
@@ -462,6 +495,7 @@ class InferenceEngine:
         # If index is provided (e.g. because a video with indexed frames is 
         # processed) use that index, otherwise use the internal counter
         frame_idx = self._frame_idx if frame_idx is None else frame_idx
+        frame = self.check_frame(frame)
         
         # Initialize a dictionary for storing the input, intermediate results,
         # and final output of the inference pipeline

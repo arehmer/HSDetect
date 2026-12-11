@@ -164,7 +164,7 @@ class InferenceProcess(RWProcess_R1):
             raise RuntimeError('Was not able to build inference engine from ' + \
                                f'{self.inference_engine_dir}.')
 
-        self.tparray = TPArray(SensorType=self.inference_engine.sensor_type())
+        self.tparray = TPArray(SensorType=self.inference_engine.SensorType)
         self.num_pix = len(self.tparray._pix)
         
             

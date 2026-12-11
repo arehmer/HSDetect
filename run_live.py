@@ -49,8 +49,7 @@ class Pipeline:
         self.folder = folder
         self.engine = build_engine(**load_engine_params(find_engine_params_file(folder)))
         self.is_tracktor = isinstance(self.engine, Tracktor)
-        self.SensorType = (self.engine.SensorType if self.is_tracktor
-                           else self.engine.sensor_type())
+        self.SensorType = self.engine.SensorType
 
     def __call__(self, frame: np.ndarray, idx: int):
         if self.is_tracktor:
