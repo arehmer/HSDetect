@@ -11,10 +11,6 @@ import pandas as pd
 
 import inspect
 import logging
-import re
-import sys
-from pathlib import Path
-
 
 from hsdetect import build_engine, Engine
 
@@ -37,44 +33,6 @@ def get_classes():
     with open(__file__, 'r') as f:
         tree = ast.parse(f.read(), filename=__file__)
     return [node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
-
-# ---- platform path translation ---------------------------------------------
-# A saved pipeline carries the filesystem path of the Keras model, written by
-# whichever machine last called save(): Windows stores 'H:/dir/model.keras',
-# a WSL/Linux mount of that same drive stores '/mnt/H/dir/model.keras'. A dict
-# written on one platform therefore cannot be built on the other without
-# translation -- InferenceEngine.remap_paths() does that, and the two patterns
-# plus the single-path helper live out here so they are testable on their own.
-
-_WIN_DRIVE = re.compile(r'^([A-Za-z]):[/\\]')
-_WSL_MOUNT = re.compile(r'^/mnt/([A-Za-z])(?=/|$)')
-
-
-def _engine_param_name(entry):
-    """Name of an entry of params['engines']: a parameter dict or a built
-    Engine.
-    """
-    if isinstance(entry,dict):
-        return entry.get('name')
-    return getattr(entry,'name',None)
-
-
-def _remap_path(path: str, to_windows: bool) -> str:
-    """Translates a path between 'X:/...' and '/mnt/X/...'; a path not in the
-    other form is returned unchanged. The drive letter keeps its case
-    towards /mnt and is upper-cased towards Windows.
-    """
-    if to_windows:
-        match = _WSL_MOUNT.match(path)
-        if match is None:
-            return path
-        return match.group(1).upper() + ':/' + path[match.end():].lstrip('/')
-
-    match = _WIN_DRIVE.match(path)
-    if match is None:
-        return path
-    return '/mnt/' + match.group(1) + '/' + path[match.end():].replace(chr(92),'/')
-
 
 class InferenceEngine(Engine):
     """Runs a list of engines frame by frame.
@@ -199,121 +157,6 @@ class InferenceEngine(Engine):
     def __getitem__(self, name: str) -> Engine:
         """Shorthand for get_engine(). To iterate, use self.engines."""
         return self.get_engine(name)
-
-    # Engine parameters that hold a filesystem path, and therefore have to be
-    # translated when a saved pipeline moves between Windows and Linux. An
-    # engine that is not listed here is left alone; add an entry when another
-    # engine starts carrying a path.
-    PATH_PARAMS = {'DLEngine': ('dl_model',)}
-
-    @classmethod
-    def remap_paths(cls, params: dict, platform: str = None) -> dict:
-        """Translates the paths named in PATH_PARAMS of a saved parameter dict
-        to platform (spelled like sys.platform, default this process's), in
-        place, and returns the dict:
-
-            inf_engine = build_engine(**InferenceEngine.remap_paths(params))
-
-        Paths already in the target form stay unchanged; a translated path
-        that does not exist is logged as a warning.
-        """
-        if platform is None:
-            platform = sys.platform
-
-        to_windows = platform.startswith('win')
-
-        # Validated here, once, rather than relying on get_engine_params()
-        # below -- whose KeyError this method deliberately treats as "that
-        # engine is not in this pipeline".
-        if not isinstance(params,dict):
-            raise TypeError(f'Expected a saved parameter dict ({dict}), '
-                            f'received {type(params)}.')
-
-        if 'engines' not in params:
-            raise KeyError("Parameter dict carries no 'engines' key, so it is "
-                           'not an InferenceEngine.save() result. Its keys '
-                           f'are: {sorted(params.keys())}.')
-
-        present = {_engine_param_name(entry) for entry in params['engines']
-                   if isinstance(entry,dict)}
-
-        for engine_name, keys in cls.PATH_PARAMS.items():
-
-            if engine_name not in present:
-                continue
-
-            engine_params = cls.get_engine_params(params,engine_name)
-
-            for key in keys:
-
-                path = engine_params.get(key)
-
-                # Not every pipeline carries a path here: dl_model is None
-                # before a model is set, and may be a live keras model.
-                if not isinstance(path,str):
-                    continue
-
-                remapped = _remap_path(path,to_windows)
-
-                if remapped != path:
-                    engine_params[key] = remapped
-                    logger.info("Remapped %s.%s for platform '%s': %s -> %s",
-                                engine_name,key,platform,path,remapped)
-
-                if not Path(engine_params[key]).exists():
-                    logger.warning('%s.%s does not exist on this platform: %s',
-                                   engine_name,key,engine_params[key])
-
-        return params
-
-    @staticmethod
-    def get_engine_params(params: dict, name: str) -> dict:
-        """Parameter dict of the engine called name in a saved parameter dict.
-        Not a copy, so changes write through to params. Raises KeyError if
-        there is none, ValueError if several have that name and TypeError
-        for an already built engine.
-        """
-        if not isinstance(name, str):
-            raise TypeError(f'Engine name must be {str}, received '
-                            f'{type(name)}. Engines are looked up by name, '
-                            'not by position.')
-
-        if not isinstance(params, dict):
-            raise TypeError(f'Expected a saved parameter dict ({dict}), '
-                            f'received {type(params)}.')
-
-        try:
-            engines = params['engines']
-        except KeyError:
-            raise KeyError("Parameter dict carries no 'engines' key, so it is "
-                           'not an InferenceEngine.save() result. Its keys '
-                           f'are: {sorted(params.keys())}.') from None
-
-        # Entries are parameter dicts after save(), but build_engine() also
-        # accepts already-built Engines in that list, so _engine_param_name()
-        # reads the name off either and the type check below produces the
-        # better message.
-        matches = [entry for entry in engines
-                   if _engine_param_name(entry) == name]
-
-        if not matches:
-            raise KeyError(f"No engine named '{name}' in this parameter dict. "
-                           'Engines it carries, in execution order: '
-                           f'{[_engine_param_name(entry) for entry in engines]}.')
-
-        if len(matches) > 1:
-            raise ValueError(f"{len(matches)} engines named '{name}' in this "
-                             'parameter dict -- a name has to identify one '
-                             'engine, since the built pipeline is keyed by '
-                             'it. Give them distinct names.')
-
-        if not isinstance(matches[0],dict):
-            raise TypeError(f"Engine '{name}' in this parameter dict is an "
-                            f'already-built {type(matches[0])}, not a '
-                            'parameter dict. Build the pipeline and use '
-                            'InferenceEngine.get_engine() instead.')
-
-        return matches[0]
 
     def __call__(self, frame, frame_idx = None, **kwargs):
         return self.step(frame,
