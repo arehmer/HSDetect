@@ -42,6 +42,11 @@
       "clip_boxes": true
     },
     {
+      "name": "Update",
+      "inputs": { "frame": "ZeroCorners", "boxes": "YOLO_EnDecode_Engine" },
+      "target": "BackgroundSub"
+    },
+    {
       "name": "PatchPoseClassifier",
       "inputs": { "boxes": "YOLO_EnDecode_Engine", "frame": "sensor" },
       "model_file": "pose_classifier.onnx",

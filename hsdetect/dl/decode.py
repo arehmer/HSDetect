@@ -56,7 +56,7 @@ class YOLO_EnDecode_Engine(Engine):
         Boxes with an objectness below this value are dropped. Every grid
         cell / anchor carries a prediction, so without a threshold the full
         grid would come back as detections (and freeze the background
-        estimate in BackgroundSub.update_bg()).
+        estimate in BackgroundSub.update()).
     nms_iou_threshold : float or None
         Of two boxes overlapping by more than this IoU only the more
         confident one is kept. Slightly below the usual 0.45-0.5 because
@@ -134,7 +134,7 @@ class YOLO_EnDecode_Engine(Engine):
 
     def _empty_annotations(self) -> pd.DataFrame:
         # Same columns and index as a non-empty result, so that consumers
-        # (BackgroundSub.update_bg(), the plotting processes, ...) can index
+        # (BackgroundSub.update(), the plotting processes, ...) can index
         # it instead of having to special-case zero rows
         return pd.DataFrame(columns = self._columns(),
                             index = pd.Index([], name = 'id'))

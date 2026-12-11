@@ -11,7 +11,10 @@ parameters again. Two kinds of pipelines:
 - **Detector / Tracktor**: classical engines, numpy and OpenCV only.
 - **InferenceEngine**: deep learning models in ONNX format with pre- and
   postprocessing engines. Each engine lists its `inputs`: argument name ->
-  `"sensor"` (the frame) or the name of an earlier engine.
+  `"sensor"` (the frame), a name from `"sources"` (further values passed to
+  `step()`, e.g. `gt=boxes`) or the name of an earlier engine. An `Update`
+  step passes values to `update()` of an earlier engine, e.g. the boxes
+  that `BackgroundSub` keeps out of the background.
 
 ## Installation
 

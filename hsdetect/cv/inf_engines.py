@@ -1,10 +1,7 @@
 """
-Inference pipeline: background subtraction -> network (ONNX) -> decode ->
-background update. Call .step(frame) once per incoming frame.
-
-Without ground truth, update_bg() is fed the model's own decoded detections
-of the same step; the updated background is then used to background-subtract
-the next frame.
+InferenceEngine: a list of engines run frame by frame with .step(frame). An
+Update step feeds outputs of the current frame back into an engine with state
+(e.g. BackgroundSub) for the next frame.
 """
 
 from typing import List, Optional, Tuple
@@ -29,6 +26,8 @@ def build_inference_engine(**kwargs):
     name = kwargs.pop('name')
     if name == 'InferenceEngine':
         return InferenceEngine(**kwargs)
+    elif name == 'Update':
+        return Update(**kwargs)
     else:
         raise TypeError(f'Unknown Inference Engine {name}!')
 
@@ -88,8 +87,9 @@ def _remap_path(path: str, to_windows: bool) -> str:
 
 class InferenceEngine(Engine):
     """Runs a list of engines frame by frame. Each engine's parameters
-    contain 'inputs': its __call__ argument names mapped to 'sensor' (the frame
-    given to step()) or to the name of an engine before it.
+    contain 'inputs': its __call__ argument names mapped to a source, which
+    is 'sensor' (the frame given to step()), a name in 'sources' (further
+    values given to step(), e.g. ground truth boxes) or an engine before it.
     """
     
     name = 'InferenceEngine'
@@ -99,6 +99,7 @@ class InferenceEngine(Engine):
         if 'SensorType' not in attr_dict:
             raise ValueError('InferenceEngine parameters need a SensorType.')
         self.SensorType = attr_dict.pop('SensorType')
+        self.sources = attr_dict.pop('sources', [])
 
         # Store the list of engines as an attribute
         self.engines = attr_dict.pop('engines',None)
@@ -110,6 +111,15 @@ class InferenceEngine(Engine):
         self._frame_idx = 0  
 
                 
+    @property
+    def sources(self) -> list:
+        """Names of the values step() takes besides the frame."""
+        return self._sources
+
+    @sources.setter
+    def sources(self, sources: list):
+        self._sources = list(sources)
+
     @property
     def engines(self):
         return self._engines
@@ -435,28 +445,18 @@ class InferenceEngine(Engine):
 
     def step(self,
              frame : np.ndarray,
-             frame_idx : int, 
-             **kwargs):
-        
-        # db output
-        # print(f'Frame index {self._frame_idx}.')
-        
-        # If ground truth annotations are provided, these will be used for 
-        # updating the background engine
-        gt = kwargs.pop('gt', None)
-        
-        # If index is provided (e.g. because a video with indexed frames is 
-        # processed) use that index, otherwise use the internal counter
+             frame_idx : int = None,
+             **sources):
+        """Runs all engines on the frame. sources are the values named in
+        the parameter 'sources', e.g. gt=boxes. Returns the output of every
+        engine by name, plus 'sensor' and the sources."""
+        if set(sources) != set(self.sources):
+            raise ValueError(f'step() needs the sources {sorted(self.sources)}, '
+                             f'got {sorted(sources)}.')
         frame_idx = self._frame_idx if frame_idx is None else frame_idx
         frame = self.check_frame(frame)
-        
-        # Initialize a dictionary for storing the input, intermediate results,
-        # and final output of the inference pipeline
-        inference = {}
-        inference['sensor'] = {'frame':frame, 
-                              'idx': frame_idx}    # the first element is the raw frame
-               
-        # Run all engines after each other in the order that they were given
+
+        inference = {'sensor': {'frame': frame, 'idx': frame_idx}, **sources}
         for engine_name,engine in self._inference_pipeline.items():
             args = {arg: inference[source] for arg, source in engine.inputs.items()}
             try:
@@ -464,56 +464,18 @@ class InferenceEngine(Engine):
             except Exception:
                 logger.exception("Engine %s failed", engine_name)
                 raise
-        
-        
-        
-        # If there is an engine that requires updating (i.e. BackgroundSub)
-        # do that here
-        self.update_engines(inference,gt)
-        
-        # for engine_name in self._engines_requiring_update:
-        #     self._inference_pipeline[engine_name].update_step()
-            
-        # if gt_annot is not None:
-        #     self._inference_pipeline[engine_name]
-        
-        # Increment the internal counter (whether it is used or not)
+
         self._frame_idx += 1
-            
         return inference
     
-    def update_engines(self,
-                       inference : dict,
-                       gt = None):
-        
-        bg_engine = self._inference_pipeline.get('BackgroundSub')
-        if bg_engine is None:
-            return
 
-        # The background subtraction index needs updating using either the
-        # detections inferred by the model or the ground truth annotations
-        if gt is not None:
-            update_annotations = gt
-        else:
-            update_annotations = inference['YOLO_EnDecode_Engine']
-            
-    
-        update_frame = inference['ZeroCorners']['frame']
-    
-        bg_engine.update_bg(update_frame, update_annotations)
-        
-        
-        
-    
-            
-            
-            
-            
-    
     def _build_inference_pipeline(self) -> None:
         
         # The inference pipeline is just an ordered dict of engines
         self._inference_pipeline = {engine.name : engine for engine in self.engines}
+        for engine in self.engines:
+            if isinstance(engine, Update):
+                engine.bind(self._inference_pipeline)
         
         self._check_inputs()
 
@@ -563,14 +525,16 @@ class InferenceEngine(Engine):
                 f'{tuple(model_shape)}).')
 
     def _check_inputs(self) -> None:
-        """Each engine's inputs name the arguments of its __call__, each
-        coming from 'sensor' or an engine before it."""
-        available = {'sensor'}
+        """Each engine's inputs name the arguments of its __call__ (of the
+        target's update() for Update), each coming from 'sensor', a source or
+        an engine before it."""
+        available = {'sensor', *self.sources}
         for engine in self.engines:
             if engine.name in available:
                 raise ValueError(f"Engine name '{engine.name}' is used twice "
-                                 f"or is 'sensor'.")
-            params = [p for p in inspect.signature(engine.__call__).parameters.values()
+                                 f"or is 'sensor' or a source.")
+            func = engine.target_engine.update if isinstance(engine, Update) else engine.__call__
+            params = [p for p in inspect.signature(func).parameters.values()
                       if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
             accepted = {p.name for p in params}
             required = {p.name for p in params if p.default is p.empty}
@@ -582,8 +546,8 @@ class InferenceEngine(Engine):
             for arg, source in engine.inputs.items():
                 if source not in available:
                     raise ValueError(f"Input '{arg}' of engine {engine.name} comes "
-                                     f"from '{source}', which is neither 'sensor' "
-                                     f"nor an engine before it.")
+                                     f"from '{source}', which is neither 'sensor', "
+                                     f"a source nor an engine before it.")
             available.add(engine.name)
 
     def _check_engines(self):
@@ -600,3 +564,38 @@ class InferenceEngine(Engine):
             
             if not callable(engine.__call__):
                 raise ValueError(f'engine.call is not callable but {type(engine.call)}')
+
+
+class Update(Engine):
+    """Calls update() of the target engine with its inputs, to carry outputs
+    of the current frame over to the next one. Has no output."""
+
+    name = 'Update'
+
+    def __init__(self, target: str, SensorType=None):
+        self.SensorType = SensorType
+        self.target = target
+        self.target_engine = None
+
+    @property
+    def target(self) -> str:
+        """Name of the engine to update; it has to come before this step."""
+        return self._target
+
+    @target.setter
+    def target(self, target: str):
+        self._target = target
+
+    def bind(self, engines: dict) -> None:
+        """Looks up the target among the pipeline's engines (name -> engine)."""
+        names = list(engines)
+        if self.target not in names or names.index(self.target) > names.index(self.name):
+            raise ValueError(f"Update target '{self.target}' is not an engine "
+                             f"before the Update step.")
+        target = engines[self.target]
+        if not callable(getattr(target, 'update', None)):
+            raise ValueError(f"Update target '{self.target}' has no update().")
+        self.target_engine = target
+
+    def __call__(self, **inputs):
+        self.target_engine.update(**inputs)

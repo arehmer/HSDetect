@@ -191,7 +191,7 @@ class BackgroundSub(PreprocEngine):
         Exponential-moving-average decay factor used in the background
         update (paper uses decay = 0.99).        
     thresh_update : int
-        Threshold applied when updating the background in update_bg(). Pixels 
+        Threshold applied when updating the background in update(). Pixels 
         in the bakground subtracted image that exceed this threshold 
         are NOT included in updating the background, even if they are not 
         overlapping with a detection.
@@ -225,7 +225,7 @@ class BackgroundSub(PreprocEngine):
         
 
         # Internal bookkeeping state mirroring the C++ BackSub class's
-        # private `_n_init` / `_bg_valid` members, needed by update_bg().
+        # private `_n_init` / `_bg_valid` members, needed by update().
         # Not exposed as properties (pure internal state, not user config).
         self._n_init = 0
         self._bg_valid = False
@@ -313,11 +313,11 @@ class BackgroundSub(PreprocEngine):
     
 
             
-    def update_bg(self, 
-                  current_frame: np.ndarray, 
-                  detections : pd.DataFrame) -> None:
+    def update(self,
+               frame: dict,
+               boxes : pd.DataFrame) -> None:
         """Update the running background estimate using the current frame
-        and its associated detections (or ground-truth boxes).
+        and its boxes (detections or ground truth).
 
         This is a line-by-line port of the reference C++ implementation
         (BackSub::update_bg), reproducing its exact behavior:
@@ -353,27 +353,29 @@ class BackgroundSub(PreprocEngine):
 
         Parameters
         ----------
-        current_frame : np.ndarray, dtype uint16, shape (h, w)
-            Raw current frame (NOT background-subtracted).
-        detections : pandas.DataFrame (xtl/ytl/xbr/ybr columns) or
+        frame : dict
+            Raw current frame (NOT background-subtracted) under 'frame',
+            dtype uint16, shape (h, w), e.g. the output of ZeroCorners.
+        boxes : pandas.DataFrame (xtl/ytl/xbr/ybr columns) or
                      list of (xtl, ytl, xbr, ybr) tuples
             Detections or ground-truth boxes for this frame, used to
             exclude foreground pixels from the background update.
         """
-        if current_frame is None:
+        frame = frame['frame']
+        if frame is None:
             return
         
-        if not isinstance(current_frame, np.ndarray):
-            raise TypeError(f'Frame is type {type(current_frame)} instead of {np.ndarray}.')
-        if current_frame.dtype != np.uint16:
-            current_frame = current_frame.astype(np.uint16)
+        if not isinstance(frame, np.ndarray):
+            raise TypeError(f'Frame is type {type(frame)} instead of {np.ndarray}.')
+        if frame.dtype != np.uint16:
+            frame = frame.astype(np.uint16)
 
         h, w = self._tparray.height, self._tparray.width
-        # boxes = self._normalize_detections(detections)
+        # boxes = self._normalize_detections(boxes)
 
         # ---- 2a. Build the detection mask (255 = overlaps a detection) ----
         det_mask = np.zeros((h, w), dtype=np.uint8)
-        for idx, detection in detections.iterrows():
+        for idx, detection in boxes.iterrows():
             xtl, ytl, xbr, ybr = detection[['xtl','ytl','xbr','ybr']]
             # Clipping
             xtl_c = max(0, int(xtl) - self.box_pad)
@@ -384,14 +386,14 @@ class BackgroundSub(PreprocEngine):
 
         # ---- Exception: first call ever -- no valid background yet ----
         if not self._bg_valid and self._n_init == 0:
-            self.bg = current_frame.copy()
+            self.bg = frame.copy()
             self.bg_mask = np.bitwise_not(det_mask)
             self._n_init = 1
             return
 
         # ---- 2b. Exclude pixels whose diff from the current bg exceeds
         #      thresh_update, in addition to detected pixels ----
-        abs_diff = np.abs(current_frame.astype(np.float32) - self.bg)
+        abs_diff = np.abs(frame.astype(np.float32) - self.bg)
         diff_mask = np.where(abs_diff > self.thresh_update, np.uint8(255), np.uint8(0))
         det_mask = np.bitwise_or(det_mask, diff_mask)
 
@@ -401,7 +403,7 @@ class BackgroundSub(PreprocEngine):
         # ---- 4. Background candidate: excluded pixels keep old bg,
         #      valid (det_mask == 0) pixels take the current frame ----
         excluded = det_mask.astype(bool)
-        bg_cand = np.where(excluded, self.bg, current_frame.astype(np.float32))
+        bg_cand = np.where(excluded, self.bg, frame.astype(np.float32))
 
         # ---- EMA update, with saturate_cast-style round + clip to uint16 ----
         bg_float = self.decay * self.bg + (1.0 - self.decay) * bg_cand
@@ -431,7 +433,7 @@ class BackgroundSub(PreprocEngine):
         
         # Check if background has been established (per N_init, not just
         # "has bg ever been assigned" -- bg is set on the very first
-        # update_bg() call, before N_init images have actually been seen).
+        # update() call, before N_init images have actually been seen).
         if not self._bg_valid:
             warnings.warn(f'Background not established, returning {None}')
             return None
