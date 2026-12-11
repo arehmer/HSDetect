@@ -59,6 +59,7 @@ class ClassEngineLinSVM_CV(ClassifierEngine):
         None.
 
         """
+        self.SensorType = kwargs.pop('SensorType', None)
         self.decision_boundary = kwargs.pop('decision_boundary',0)
         self.n_class = kwargs.pop('n_class',2)
         self.n_feature = kwargs.pop('n_feature',0)
@@ -212,8 +213,9 @@ class BoxPoseClassifier(ClassifierEngine):
 
     name = 'BoxPoseClassifier'
 
-    def __init__(self, model_file):
+    def __init__(self, model_file, SensorType=None):
 
+        self.SensorType = SensorType
         self.model_file = Path(model_file)
         data = read_box_pose_classifier_json(self.model_file)
 

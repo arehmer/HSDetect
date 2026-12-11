@@ -12,7 +12,6 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from hspy.tparray import TPArray
 
 # from .gradient import  ConvolutionFilter
 
@@ -41,13 +40,8 @@ def get_classes():
     return [node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
 
 class PostprocEngine(Engine):
-    
-    @property
-    def SensorType(self):
-        return self._SensorType
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
+    pass
+
 
 def shrink_geometry(w: int, h: int, factor: float):
     """Geometry realized by shrink_and_center(): the content size is rounded and
@@ -69,7 +63,6 @@ class BoxRescale(PostprocEngine):
         self.SensorType = attr_dict['SensorType']
         self.factor = attr_dict['factor']
         self.drop_outside = attr_dict['drop_outside']
-        self._tparray = TPArray(SensorType=self.SensorType)
 
     @property
     def factor(self):
@@ -201,6 +194,7 @@ class PostprocEngineNMS(PostprocEngine):
     name = 'PostprocEngineNMS'
 
     def __init__(self, **attr_dict):
+        self.SensorType = attr_dict.pop('SensorType', None)
         self.IoU_thresh = attr_dict.pop('IoU_thresh', 0.7)
         self.filter_nested = attr_dict.pop('filter_nested', True)
 

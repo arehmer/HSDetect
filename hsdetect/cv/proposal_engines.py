@@ -8,7 +8,6 @@ Created on Fri May 24 10:11:20 2024
 import numpy as np
 import pandas as pd
 
-from hspy.tparray import TPArray
 from hsdetect.cv import boxes
 import cv2
 
@@ -47,20 +46,12 @@ class ProposalEngine(Engine):
         self.max_size = attr_dict.pop('max_size',(160,120))
         
         # Default mask
-        htpa = TPArray(SensorType = SensorType)
-        mask = 255*np.ones(htpa._npsize,
+        mask = 255*np.ones(self._tparray._npsize,
                        np.uint8)
         
         self.mask = attr_dict.pop('mask',mask)
         
                 
-    @property
-    def SensorType(self):
-        return self._SensorType
-    
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
         
     @property
     def n_padding(self):
@@ -322,7 +313,7 @@ class ProposalEngineBBoxRegression(ProposalEngine):
         is linear in the corner coordinates. Boxes that collapse are dropped."""
         if len(proposals) == 0:
             return proposals
-        tparray = TPArray(SensorType=self.SensorType)
+        tparray = self._tparray
         coef = np.asarray(self.bbox_coef, np.float32).reshape(4, 4)
         inter = np.asarray(self.bbox_inter, np.float32).reshape(4)
         corners = proposals[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float32)
@@ -340,7 +331,7 @@ class ProposalEngineBBoxRegression(ProposalEngine):
         return proposals.loc[keep].reset_index(drop=True)
 
     def pad_bboxes(self, proposals: pd.DataFrame) -> pd.DataFrame:
-        tparray = TPArray(SensorType=self.SensorType)
+        tparray = self._tparray
         n = self.n_padding
         proposals = proposals.copy()
         proposals['xtl'] = (proposals['xtl'] - n).clip(lower=0)

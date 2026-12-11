@@ -15,7 +15,6 @@ import warnings
 from hsdetect.netinput import (stack_channels,
                               estimate_scene_level,
                               subtract_scene_level)
-from hspy.tparray import TPArray
 
 from hsdetect import Engine
 
@@ -48,14 +47,7 @@ class PreprocEngine(Engine):
     
     def __init__(self,SensorType:int):
         self.SensorType = SensorType
-        self._tparray = TPArray(SensorType = self.SensorType)
     
-    @property
-    def SensorType(self):
-        return self._SensorType
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
 
     def __call__(self,data):
         return self.process(data)
@@ -231,11 +223,6 @@ class BackgroundSub(PreprocEngine):
         self.box_pad = attr_dict.pop('box_pad')
         self.stack_raw = attr_dict.pop('stack_raw')
         
-        # NOTE: previously `htpa = TPArray(...)` was a local variable and
-        # discarded -- update_bg() needs the sensor's (w, h), so this is
-        # now stored on self. Assumes TPArray exposes `.w`/`.h` attributes,
-        # matching the C++ `_tparray.w` / `_tparray.h` used in BackSub::update_bg.
-        self.htpa = TPArray(SensorType=SensorType)
 
         # Internal bookkeeping state mirroring the C++ BackSub class's
         # private `_n_init` / `_bg_valid` members, needed by update_bg().
@@ -244,13 +231,6 @@ class BackgroundSub(PreprocEngine):
         self._bg_valid = False
 
     
-    @property
-    def SensorType(self):
-        return self._SensorType
-    
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
 
     @property
     def decay(self):
@@ -388,7 +368,7 @@ class BackgroundSub(PreprocEngine):
         if current_frame.dtype != np.uint16:
             current_frame = current_frame.astype(np.uint16)
 
-        h, w = self.htpa.height, self.htpa.width
+        h, w = self._tparray.height, self._tparray.width
         # boxes = self._normalize_detections(detections)
 
         # ---- 2a. Build the detection mask (255 = overlaps a detection) ----
@@ -611,8 +591,6 @@ class ZeroCorners(PreprocEngine):
     def __init__(self,**attr_dict):
         
         super().__init__(attr_dict['SensorType'])
-               
-        self._tparray = TPArray(SensorType = self.SensorType)
         
             
     def _process_frame(self,

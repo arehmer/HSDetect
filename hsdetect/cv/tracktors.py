@@ -41,13 +41,6 @@ class Tracktor(Engine):
         
         self.SensorType = SensorType  
 
-    @property
-    def SensorType(self):
-        return self._SensorType
-    
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
         
         
            

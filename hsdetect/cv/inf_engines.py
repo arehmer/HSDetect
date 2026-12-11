@@ -17,9 +17,8 @@ import re
 import sys
 from pathlib import Path
 
-from hspy.tparray import TPArray
 
-from hsdetect import build_engine, engine_class, Engine
+from hsdetect import build_engine, Engine
 
 logger = logging.getLogger(__name__)
 
@@ -97,8 +96,7 @@ class InferenceEngine(Engine):
 
         if 'SensorType' not in attr_dict:
             raise ValueError('InferenceEngine parameters need a SensorType.')
-        self._SensorType = attr_dict.pop('SensorType')
-        self._tparray = TPArray(SensorType=self._SensorType)
+        self.SensorType = attr_dict.pop('SensorType')
 
         # Store the list of engines as an attribute
         self.engines = attr_dict.pop('engines',None)
@@ -140,24 +138,15 @@ class InferenceEngine(Engine):
         # Build or rebuild the inference pipeline
         self._build_inference_pipeline()
 
-    @property
-    def SensorType(self) -> int:
-        """SensorType of the pipeline, passed to every engine that uses one."""
-        return self._SensorType
-
     def _check_sensor_type(self, name: str, SensorType):
         if SensorType is not None and SensorType != self.SensorType:
             raise ValueError(f'Engine {name} has SensorType {SensorType}, '
                              f'the pipeline has SensorType {self.SensorType}.')
 
     def _with_sensor_type(self, params: dict) -> dict:
-        """Engine parameters with the pipeline's SensorType, if the engine
-        uses one."""
+        """Engine parameters with the pipeline's SensorType."""
         self._check_sensor_type(params['name'], params.get('SensorType'))
-        params = {k: v for k, v in params.items() if k != 'SensorType'}
-        if hasattr(engine_class(params['name']), 'SensorType'):
-            params['SensorType'] = self.SensorType
-        return params
+        return {**params, 'SensorType': self.SensorType}
 
     def check_frame(self, frame: np.ndarray) -> np.ndarray:
         """The frame as uint16 after checking that it is a numeric array of

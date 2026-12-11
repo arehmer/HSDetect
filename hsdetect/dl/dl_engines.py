@@ -14,7 +14,6 @@ from pathlib import Path
 
 import numpy as np
 
-from hspy.tparray import TPArray
 from hsdetect import Engine
 from hsdetect.netinput import make_net_input
 
@@ -44,16 +43,8 @@ class DLEngine(Engine):
              **attr_dict:dict):
 
         self.SensorType = SensorType
-        self.htpa = TPArray(SensorType = SensorType)
         self.dl_model = attr_dict.pop('dl_model')
 
-    @property
-    def SensorType(self):
-        return self._SensorType
-
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
 
     @property
     def dl_model(self):

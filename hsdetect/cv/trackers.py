@@ -7,7 +7,6 @@ import numpy as np
 import cv2
 import pandas as pd
 
-from hspy.tparray import TPArray
 
 from . import misc, boxes
 
@@ -53,15 +52,7 @@ class Tracker(Engine):
         
         
         self.SensorType = SensorType
-        self._tparray = TPArray(SensorType=SensorType)
                 
-    @property
-    def SensorType(self):
-        return self._SensorType
-    
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
 
     def track(self,
               frame:np.ndarray,

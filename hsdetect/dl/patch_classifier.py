@@ -62,9 +62,10 @@ class PatchPoseClassifier(Engine):
     MAX_FRAMES = 32
 
     def __init__(self, model_file, input, patch, max_box_side, threshold,
-                 positive_label):
+                 positive_label, SensorType=None):
         if input != 'raw':
             raise ValueError(f"PatchPoseClassifier supports input 'raw' only, got {input!r}.")
+        self.SensorType = SensorType
         self.input = input
         self.patch = patch
         self.max_box_side = max_box_side

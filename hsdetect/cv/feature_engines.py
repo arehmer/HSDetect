@@ -43,13 +43,6 @@ class FeatureEngine(Engine):
         
         self.SensorType = SensorType  
         
-    @property
-    def SensorType(self):
-        return self._SensorType
-    
-    @SensorType.setter
-    def SensorType(self,SensorType:int):
-        self._SensorType = SensorType
         
     def get_features(self,
                      img:np.ndarray,

@@ -13,7 +13,6 @@ the AlexYoloPureSec project (yolotiny).
 import numpy as np
 import pandas as pd
 
-from hspy.tparray import TPArray
 
 from hsdetect import Engine
 
@@ -84,16 +83,8 @@ class YOLO_EnDecode_Engine(Engine):
         self.nms_iou_threshold = nms_iou_threshold
         self.clip_boxes = clip_boxes
 
-        htpa = TPArray(SensorType = self.SensorType)
-        self.img_size = (htpa.height, htpa.width)
+        self.img_size = (self._tparray.height, self._tparray.width)
 
-    @property
-    def SensorType(self):
-        return self._SensorType
-
-    @SensorType.setter
-    def SensorType(self, SensorType : int):
-        self._SensorType = SensorType
 
     @property
     def yolo_grid_size(self):

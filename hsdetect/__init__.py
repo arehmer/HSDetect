@@ -5,6 +5,7 @@ Created on Wed Jan  4 16:21:29 2023
 @author: Rehmer
 """
 
+from hspy.tparray import TPArray
 import hsdetect.cv
 import hsdetect.ipc
 
@@ -88,16 +89,28 @@ def _build_registry():
 class Engine:
     """Base class for all engines."""
 
+    @property
+    def SensorType(self) -> int | None:
+        """Sensor the engine works on, None if it does not depend on one."""
+        return getattr(self, '_SensorType', None)
+
+    @SensorType.setter
+    def SensorType(self, SensorType: int | None):
+        self._SensorType = SensorType
+        self._tparray = None if SensorType is None else TPArray(SensorType=SensorType)
+
     def save(self) -> dict:
         """
         Parameters to rebuild this engine with build_engine(**params): the
-        values of all properties plus name. Nested engines, also in lists,
-        are stored by their own save().
+        values of all properties plus name. SensorType is left out if None.
+        Nested engines, also in lists, are stored by their own save().
         """
         params = {}
         for attr_name in dir(self):
             if isinstance(getattr(type(self), attr_name, None), property):
                 params[attr_name] = _saved(getattr(self, attr_name))
+        if params['SensorType'] is None:
+            del params['SensorType']
         params['name'] = self.name
         return params
 
@@ -108,14 +121,6 @@ def _saved(value):
     if callable(getattr(value, 'save', None)):
         return value.save()
     return value
-
-
-def engine_class(name: str) -> type:
-    """Class of the engine called name."""
-    entry = _build_registry().get(name)
-    if entry is None:
-        raise Exception(f"Engine '{name}' not known in any module!")
-    return getattr(importlib.import_module(entry[0]), name)
 
 
 def build_engine(**kwargs):
