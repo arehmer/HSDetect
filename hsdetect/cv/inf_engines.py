@@ -86,7 +86,7 @@ def _remap_path(path: str, to_windows: bool) -> str:
     return '/mnt/' + match.group(1) + '/' + path[match.end():].replace(chr(92),'/')
 
 
-class InferenceEngine:
+class InferenceEngine(Engine):
     """Wraps a trained YOLOv2Tiny model and any number of pre- or post-
     processing engines into a frame-by-frame inference engine.
     """
@@ -428,57 +428,11 @@ class InferenceEngine:
         
 
     def save(self):
-        """
-        Overrides standard save method, which only stores attributes, but 
-        is not capable of storing objects which have a save() method of 
-        their own.
-
-        Returns
-        -------
-        attr_dict.
-
-        """
-        
-        attr_dict = {}
-        
-        for attr_name in dir(self):
-            # get the attribute *on the class*, not the instance
-            attr = getattr(self.__class__, attr_name, None)
-        
-            # check if it's a property
-            if isinstance(attr, property):
-                
-                # Derived from the engines when built, not a parameter
-                if attr_name == 'engine_names':
-                    continue
-                
-                # Retrieve the value of the property attr
-                attr_val = getattr(self, attr_name)
-                
-                # Exeption for list of engines
-                if attr_name == 'engines':
-                    
-                    attr_dict['engines'] = []
-                    engines = attr_val
-                    
-                    for engine in engines:
-                        params = engine.save()
-                        params.pop('SensorType', None)
-                        attr_dict['engines'].append(params)
-                
-                else:
-                
-                    # If the property has a save() method, save the return value of
-                    # that method
-                    if hasattr(attr_val, "save") and callable(attr_val.save):
-                        attr_dict[attr_name] = attr_val.save()
-                    else:
-                        attr_dict[attr_name] = attr_val
-                
-        # Append name
-        attr_dict['name'] = self.name
-                
-        return attr_dict
+        params = super().save()
+        params.pop('engine_names')
+        for engine_params in params['engines']:
+            engine_params.pop('SensorType', None)
+        return params
 
     def step(self,
              frame : np.ndarray,

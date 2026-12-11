@@ -79,69 +79,6 @@ class FeatureEngine(Engine):
     def process_roi(self, roi:np.ndarray, roi_mask:np.ndarray)->np.ndarray:
         raise NotImplementedError()
 
-    def save(self):
-        '''
-        Returns all non-private an non-builtin attributes of this class
-        as a dictionary with the purpose of reloading this instance from the
-        attribute dictionary. 
-
-        Returns
-        -------
-        None.
-
-        '''
-        
-        
-        
-        # Get all names of properties of the instance by doing
-        properties = []
-        for name in dir(self):
-            
-            # Get the attribute:
-            attr = getattr(self.__class__, name, None)
-            
-            # Check if it is a property of the class (including base classes)
-            if isinstance(attr, property):
-            
-                try:
-                    # Check if it is a property of the isntance
-                    getattr(self, name)
-                    is_property = True
-                    
-                except:
-                    is_property = False
-            else:
-                is_property = False
-                
-            if is_property:
-                properties.append(name)
-
-                
-        # Loop through all properties and add them to the attribute dictionary
-        # according to their type
-        attr_dict = {}
-        for name in properties:
-            
-            # get the attribute, i.e. its value
-            prop = getattr(self, name, None)
-    
-            # Check if the property has a save() method itself
-            save_method = getattr(prop, "save", None)
-                
-            # If the save method is callable, execute it
-            if callable(save_method):
-                # If its a callable save method, call it
-                attr_dict[name] = {}
-                attr_dict[name] = save_method()
-            else:
-                attr_dict[name] = prop
-
-                
-        # Append name, which is not a property
-        attr_dict['name'] = self.name
-        
-        return attr_dict
-    
 class FeatureEngineEnsemble(FeatureEngine):
     
     name = 'FeatureEngineEnsemble'
@@ -260,42 +197,6 @@ class FeatureEngineEnsemble(FeatureEngine):
                 engine_features[e] = None               
                 
         return engine_features
-
-    def save(self):
-        """
-        Overrides standard save method, which only stores attributes, but 
-        is not capable of storing objects which have a save() method of 
-        their own.
-
-        Returns
-        -------
-        None.
-
-        """
-        
-        attr_dict = {}
-        
-        for attr_name in dir(self):
-            # get the attribute *on the class*, not the instance
-            attr = getattr(self.__class__, attr_name, None)
-        
-            # check if it's a property
-            if isinstance(attr, property):
-                
-                # Retrieve the value of the property attr
-                attr_val = getattr(self, attr_name)
-                
-                # If the property has a save() method, save the return value of
-                # that method
-                if hasattr(attr_val, "save") and callable(attr_val.save):
-                    attr_dict[attr_name] = attr_val.save()
-                else:
-                    attr_dict[attr_name] = attr_val
-                
-        # Append name
-        attr_dict['name'] = self.name
-                
-        return attr_dict
 
 class FeatEngHOG(FeatureEngine):
     

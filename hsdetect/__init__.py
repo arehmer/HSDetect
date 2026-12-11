@@ -86,10 +86,28 @@ def _build_registry():
 
 
 class Engine:
-    """
-    Base class for all engines. Mainly for typing.
-    """
-    pass
+    """Base class for all engines."""
+
+    def save(self) -> dict:
+        """
+        Parameters to rebuild this engine with build_engine(**params): the
+        values of all properties plus name. Nested engines, also in lists,
+        are stored by their own save().
+        """
+        params = {}
+        for attr_name in dir(self):
+            if isinstance(getattr(type(self), attr_name, None), property):
+                params[attr_name] = _saved(getattr(self, attr_name))
+        params['name'] = self.name
+        return params
+
+
+def _saved(value):
+    if isinstance(value, list):
+        return [_saved(v) for v in value]
+    if callable(getattr(value, 'save', None)):
+        return value.save()
+    return value
 
 
 def engine_class(name: str) -> type:

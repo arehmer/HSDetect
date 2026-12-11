@@ -138,35 +138,6 @@ class ProposalEngine(Engine):
     def has_bbox_regression(self):
         return False
 
-    def save(self):
-        '''
-        Returns all non-private an non-builtin attributes of this class
-        as a dictionary with the purpose of reloading this instance from the
-        attribute dictionary. 
-
-        Returns
-        -------
-        None.
-
-        '''
-        
-        attr_dict = {}
-        
-        for name in dir(self):
-            # get the attribute *on the class*, not the instance
-            attr = getattr(self.__class__, name, None)
-        
-            # check if it's a property
-            if isinstance(attr, property):
-                # read the property's value from the instance
-                attr_dict[name] = getattr(self, name)
-                
-        # Append name
-        attr_dict['name'] = self.name
-        
-        
-        return attr_dict
-    
     def reset(self):
         """Resets the internal state, e.g. the previous frame."""
         pass
@@ -297,45 +268,6 @@ class ProposalEngineEnsemble(ProposalEngine):
                 
         return engine_proposals
 
-    
-    
-    def save(self):
-        """
-        Overrides standard save method, which only stores attributes, but 
-        is not capable of storing objects which have a save() method of 
-        their own.
-
-        Returns
-        -------
-        None.
-
-        """
-                
-        attr_dict = {}
-        
-        for attr_name in dir(self):
-            # get the attribute *on the class*, not the instance
-            attr = getattr(self.__class__, attr_name, None)
-        
-            # check if it's a property
-            if isinstance(attr, property):
-                
-                # Retrieve the value of the property attr
-                attr_val = getattr(self, attr_name)
-                
-                # If the property has a save() method, save the return value of
-                # that method
-                if hasattr(attr_val, "save") and callable(attr_val.save):
-                    attr_dict[attr_name] = attr_val.save()
-                else:
-                    attr_dict[attr_name] = attr_val
-                
-        # Append name
-        attr_dict['name'] = self.name
-                
-        return attr_dict
-
-          
 class ProposalEngineBBoxRegression(ProposalEngine):
     
     def __init__(self,**attr_dict):
