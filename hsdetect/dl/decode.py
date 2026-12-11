@@ -141,9 +141,6 @@ class YOLO_EnDecode_Engine(Engine):
 
     def __call__(self, predictions : np.ndarray) -> pd.DataFrame:
 
-        if predictions is None:
-            return self._empty_annotations()
-
         predictions = np.asarray(predictions, dtype = np.float32)
         if predictions.ndim == 3:
             if predictions.shape[0] != 1:

@@ -10,7 +10,6 @@ Created on Thu Jan 26 09:54:07 2023
 import numpy as np
 import cv2
 import pandas as pd
-import warnings
 
 from hsdetect.netinput import (estimate_scene_level,
                               subtract_scene_level)
@@ -305,7 +304,7 @@ class BackgroundSub(PreprocEngine):
             
     def update(self,
                frame: dict,
-               boxes : pd.DataFrame) -> None:
+               boxes : pd.DataFrame = None) -> None:
         """Update the running background estimate using the current frame
         and its boxes (detections or ground truth).
 
@@ -349,7 +348,8 @@ class BackgroundSub(PreprocEngine):
         boxes : pandas.DataFrame (xtl/ytl/xbr/ybr columns) or
                      list of (xtl, ytl, xbr, ybr) tuples
             Detections or ground-truth boxes for this frame, used to
-            exclude foreground pixels from the background update.
+            exclude foreground pixels from the background update. None
+            means no boxes.
         """
         frame = frame['frame']
         if frame is None:
@@ -365,7 +365,7 @@ class BackgroundSub(PreprocEngine):
 
         # ---- 2a. Build the detection mask (255 = overlaps a detection) ----
         det_mask = np.zeros((h, w), dtype=np.uint8)
-        for idx, detection in boxes.iterrows():
+        for idx, detection in ([] if boxes is None else boxes.iterrows()):
             xtl, ytl, xbr, ybr = detection[['xtl','ytl','xbr','ybr']]
             # Clipping
             xtl_c = max(0, int(xtl) - self.box_pad)
@@ -425,7 +425,6 @@ class BackgroundSub(PreprocEngine):
         # "has bg ever been assigned" -- bg is set on the very first
         # update() call, before N_init images have actually been seen).
         if not self._bg_valid:
-            warnings.warn(f'Background not established, returning {None}')
             return None
         
         frame_bgsub = current_frame.astype(np.float32) - self.bg
@@ -454,7 +453,9 @@ class BackgroundSub(PreprocEngine):
         
         
         backsub_frame = self.subtract(frame)
-        
+        if backsub_frame is None:
+            return None
+
         # Prepare dictionary for return
         return_dict = {}    
         return_dict.update(kwargs)                # keep passed kwargs
@@ -470,16 +471,14 @@ class BackgroundSub(PreprocEngine):
 
 
 class NetInput(PreprocEngine):
-    """Builds the detector input of shape (H, W, len(channels)).
+    """Builds the one-channel detector input (H, W, 1) from the input frame.
 
-    channels: model input channels in order, any of
-        'bgsub'   background subtracted frame, from the input bgsub (the
-                  output of BackgroundSub)
+    channel:
+        'bgsub'   the frame as is, e.g. the output of BackgroundSub
         'median'  frame minus its scene level (median, see hsdetect.netinput)
         'raw'     frame minus the fixed raw_offset (dK)
-    'median' and 'raw' come from the input frame, e.g. the output of
-    ZeroCorners. Exact zeros (masked corners) stay 0 in 'median' and 'raw'.
-    Must run before any engine that resamples the frame.
+    Exact zeros (masked corners) stay 0 in 'median' and 'raw'. Must run
+    before any engine that resamples the frame.
     """
 
     name = 'NetInput'
@@ -487,21 +486,18 @@ class NetInput(PreprocEngine):
 
     def __init__(self, **attr_dict):
         super().__init__(attr_dict['SensorType'])
-        self.channels = attr_dict['channels']
+        self.channel = attr_dict['channel']
         self.raw_offset = attr_dict.get('raw_offset', None)
 
     @property
-    def channels(self):
-        return self._channels
+    def channel(self):
+        return self._channel
 
-    @channels.setter
-    def channels(self, channels):
-        channels = list(channels)
-        unknown = [c for c in channels if c not in self.CHANNELS]
-        if not channels or unknown:
-            raise ValueError(f'channels must be a non-empty list of '
-                             f'{self.CHANNELS}, got {channels}.')
-        self._channels = channels
+    @channel.setter
+    def channel(self, channel):
+        if channel not in self.CHANNELS:
+            raise ValueError(f'channel must be one of {self.CHANNELS}, got {channel!r}.')
+        self._channel = channel
 
     @property
     def raw_offset(self):
@@ -509,20 +505,9 @@ class NetInput(PreprocEngine):
 
     @raw_offset.setter
     def raw_offset(self, raw_offset):
-        if raw_offset is None and 'raw' in self.channels:
+        if raw_offset is None and self.channel == 'raw':
             raise ValueError("Channel 'raw' needs a raw_offset.")
         self._raw_offset = None if raw_offset is None else float(raw_offset)
-
-    def check_inputs(self, sources: dict) -> None:
-        """Raises if an input needed for the channels is not wired."""
-        needed = set()
-        if 'bgsub' in self.channels:
-            needed.add('bgsub')
-        if 'median' in self.channels or 'raw' in self.channels:
-            needed.add('frame')
-        if not needed <= set(sources):
-            raise ValueError(f'NetInput with channels {self.channels} needs the '
-                             f'inputs {sorted(needed)}, got {sorted(sources)}.')
 
     def _scene_level(self, frame_raw: np.ndarray):
         mask = getattr(self._tparray, '_detection_mask', None)
@@ -530,21 +515,15 @@ class NetInput(PreprocEngine):
             mask = np.asarray(mask).astype(bool)
         return estimate_scene_level(frame_raw, mask)
 
-    def __call__(self, bgsub: dict = None, frame: dict = None) -> dict:
-        """Net input under 'frame', None while bgsub has no background."""
-        idx = (bgsub if bgsub is not None else frame)['idx']
-        if bgsub is not None and bgsub['frame'] is None:
-            return {'frame': None, 'idx': idx}
-        parts = []
-        for name in self.channels:
-            if name == 'bgsub':
-                parts.append(np.asarray(bgsub['frame'], dtype=np.float32))
-            elif name == 'median':
-                parts.append(subtract_scene_level(frame['frame'],
-                                                  self._scene_level(frame['frame'])))
-            else:
-                parts.append(subtract_scene_level(frame['frame'], self.raw_offset))
-        return {'frame': np.stack(parts, axis=-1), 'idx': idx}
+    def __call__(self, frame: dict) -> dict:
+        x = frame['frame']
+        if self.channel == 'bgsub':
+            x = np.asarray(x, dtype=np.float32)
+        elif self.channel == 'median':
+            x = subtract_scene_level(x, self._scene_level(x))
+        else:
+            x = subtract_scene_level(x, self.raw_offset)
+        return {'frame': x[..., np.newaxis], 'idx': frame['idx']}
 
     def reset(self):
         return None

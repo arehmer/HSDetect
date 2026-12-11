@@ -65,37 +65,23 @@ class DLEngine(Engine):
                                              providers=['CPUExecutionProvider'])
         self._input_name = self._session.get_inputs()[0].name
         self._dl_model = Path(dl_model).as_posix()
+        if self.input_shape[-1] != 1:
+            raise ValueError(f'{dl_model} takes {self.input_shape[-1]} input channels, '
+                             f'only one-channel models are supported.')
 
     @property
     def input_shape(self) -> tuple:
-        """Input shape of the model without the batch axis, e.g. (120, 160, 2)."""
+        """Input shape of the model without the batch axis, e.g. (120, 160, 1)."""
         if self._session is None:
             return None
         return tuple(self._session.get_inputs()[0].shape[1:])
 
-    def check_inputs(self, sources: dict) -> None:
-        """Raises if the engine feeding net_input emits another number of
-        channels than the model takes."""
-        channels = getattr(sources.get('net_input'), 'channels', None)
-        shape = self.input_shape
-        if channels is not None and shape is not None and len(channels) != shape[-1]:
-            raise ValueError(f'Channel mismatch between preprocessing and model: '
-                             f'{sources["net_input"].name} emits {channels}, but the '
-                             f'model takes {shape[-1]} channel(s) (input_shape {shape}).')
-
     def __call__(self, net_input):
 
-        frame = net_input['frame']
-
-        if frame is None:
-            return None
-        else:
-            # make_net_input() casts to float32 and promotes a 2-D frame to
-            # (H,W,1), as in training. A second channel, if any, arrives
-            # already stacked and normalized from BackgroundSub. The batch
-            # axis is added by indexing.
-            frame = make_net_input(frame)[np.newaxis, ...]
-            return self._session.run(None, {self._input_name: frame})[0]
+        # make_net_input() casts to float32 and promotes a 2-D frame to
+        # (H,W,1). The batch axis is added by indexing.
+        frame = make_net_input(net_input['frame'])[np.newaxis, ...]
+        return self._session.run(None, {self._input_name: frame})[0]
 
     def save(self):
         return {'name': self.name,

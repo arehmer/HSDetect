@@ -21,7 +21,6 @@ Press q or Esc in the window, or close it, to stop.
 
 import argparse
 import time
-import warnings
 from pathlib import Path
 
 import cv2
@@ -134,8 +133,6 @@ def main():
         folder = HERE / args.model
         if not folder.is_dir():
             raise SystemExit(f'Model folder {folder} not found.')
-        # Printed by BackgroundSub on every frame until the background is established
-        warnings.filterwarnings('ignore', message='Background not established')
         pipeline = Pipeline(folder)
         expected = TPArray(SensorType=pipeline.SensorType)
 

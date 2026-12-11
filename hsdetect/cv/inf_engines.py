@@ -51,27 +51,18 @@ _WSL_MOUNT = re.compile(r'^/mnt/([A-Za-z])(?=/|$)')
 
 
 def _engine_param_name(entry):
-    """Name of one entry of a params['engines'] list, which is a parameter
-    dict after save(), but may be an already-built Engine, since build_engine()
-    accepts either."""
+    """Name of an entry of params['engines']: a parameter dict or a built
+    Engine.
+    """
     if isinstance(entry,dict):
         return entry.get('name')
     return getattr(entry,'name',None)
 
 
 def _remap_path(path: str, to_windows: bool) -> str:
-    """Translate one path between 'X:/...' and '/mnt/X/...' form.
-
-    Returns `path` unchanged when it is not in the other platform's form, so
-    applying this twice, or to an already-correct path, is a no-op -- which is
-    what makes remap_paths() idempotent.
-
-    The drive letter's case is preserved on the way to /mnt, because mount
-    points are case-sensitive and this project's is '/mnt/H', and upper-cased
-    on the way to a drive spec, where Windows ignores case.
-
-    Note that '/mnt/home/...' is not a drive: the pattern requires the
-    component after /mnt to be a single letter.
+    """Translates a path between 'X:/...' and '/mnt/X/...'; a path not in the
+    other form is returned unchanged. The drive letter keeps its case
+    towards /mnt and is upper-cased towards Windows.
     """
     if to_windows:
         match = _WSL_MOUNT.match(path)
@@ -86,10 +77,12 @@ def _remap_path(path: str, to_windows: bool) -> str:
 
 
 class InferenceEngine(Engine):
-    """Runs a list of engines frame by frame. Each engine's parameters
-    contain 'inputs': its __call__ argument names mapped to a source, which
-    is 'sensor' (the frame given to step()), a name in 'sources' (further
-    values given to step(), e.g. ground truth boxes) or an engine before it.
+    """Runs a list of engines frame by frame.
+
+    Each engine's 'inputs' map its argument names to a source: 'sensor' (the
+    frame given to step()), a name in 'sources' or an earlier engine. An
+    engine whose required input is None (e.g. BackgroundSub before its
+    background exists) is skipped and its result is None.
     """
     
     name = 'InferenceEngine'
@@ -168,8 +161,9 @@ class InferenceEngine(Engine):
         return {**params, 'SensorType': self.SensorType}
 
     def check_frame(self, frame: np.ndarray) -> np.ndarray:
-        """The frame as uint16 after checking that it is a numeric array of
-        the pipeline's sensor size."""
+        """The frame as uint16; raises unless it is a numeric array of the
+        sensor size.
+        """
         size = self._tparray._npsize
         if not isinstance(frame, np.ndarray) or frame.shape != tuple(size):
             shape = frame.shape if isinstance(frame, np.ndarray) else type(frame)
@@ -181,38 +175,12 @@ class InferenceEngine(Engine):
 
     @property
     def engine_names(self) -> list:
-        """Names of this pipeline's engines, in the order they are executed.
-
-        The names are the engines' `name` class attributes, which is also the
-        key `Engine.save()` stores them under -- so the same name identifies an
-        engine both in a built pipeline and in a saved parameter dict.
-        """
+        """Engine names in execution order."""
         return list(self._inference_pipeline.keys())
 
     def get_engine(self, name: str) -> Engine:
-        """Return the engine called `name`.
-
-        Use this instead of indexing `self.engines`: a positional index
-        silently returns the WRONG engine as soon as an engine is inserted into
-        or removed from the chain, whereas a wrong name raises here, naming
-        every engine the pipeline actually has.
-
-        Parameters
-        ----------
-        name : str
-            An engine's `name`, e.g. 'BackgroundSub' or
-            'YOLO_EnDecode_Engine'. See `engine_names`.
-
-        Raises
-        ------
-        TypeError
-            If `name` is not a string. Deliberately not an index: this method
-            exists to replace positional access, and silently accepting an int
-            would defeat that.
-        KeyError
-            If no engine of that name is in the pipeline. The message lists
-            `engine_names`, since the usual cause is a renamed or reordered
-            chain.
+        """The engine called name; raises KeyError listing engine_names if
+        there is none and TypeError for a non-string name.
         """
         if not isinstance(name, str):
             raise TypeError(f'Engine name must be {str}, received '
@@ -229,13 +197,7 @@ class InferenceEngine(Engine):
                            f"{self.engine_names}.") from None
 
     def __getitem__(self, name: str) -> Engine:
-        """`inf_engine['BackgroundSub']` -- shorthand for get_engine().
-
-        Note that this does NOT make the pipeline iterable: get_engine()
-        rejects the integer indices Python's legacy iteration protocol would
-        pass, with the same TypeError iterating this object raised before this
-        method existed. Iterate `self.engines` instead.
-        """
+        """Shorthand for get_engine(). To iterate, use self.engines."""
         return self.get_engine(name)
 
     # Engine parameters that hold a filesystem path, and therefore have to be
@@ -246,48 +208,14 @@ class InferenceEngine(Engine):
 
     @classmethod
     def remap_paths(cls, params: dict, platform: str = None) -> dict:
-        """Translate the paths in a saved parameter dict to the platform this
-        process is running on, IN PLACE, returning that same dict.
+        """Translates the paths named in PATH_PARAMS of a saved parameter dict
+        to platform (spelled like sys.platform, default this process's), in
+        place, and returns the dict:
 
-        Call it between loading a dict and building from it:
-
-            params = pkl.load(open(path,'rb'))
             inf_engine = build_engine(**InferenceEngine.remap_paths(params))
 
-        Which parameters are paths is declared once, by PATH_PARAMS, so no
-        caller has to name them or index params['engines'] -- which is the
-        point: hand-rolled copies of this translation tend to cover one
-        direction and silently no-op in the other.
-
-        Because _remap_path() leaves a path that is already in the running
-        platform's form untouched, this is idempotent and safe to call on a
-        freshly saved dict.
-
-        An engine named in PATH_PARAMS but absent from `params` is skipped
-        rather than raised on, since the same call has to work for a chain
-        without a DLEngine. So is an entry that is an already-built Engine
-        rather than a parameter dict: its model is loaded already, and there
-        is no path left to translate.
-
-        A remapped path that does not exist is logged as a warning rather than
-        raised on, because a dict may legitimately be prepared for another
-        machine -- but it is the usual sign that the drive is not mounted
-        where this expects it.
-
-        Parameters
-        ----------
-        params : dict
-            An `InferenceEngine.save()` result. Mutated in place.
-        platform : str or None
-            The platform to translate TO, spelled as `sys.platform` does;
-            anything starting with 'win' counts as Windows. Defaults to this
-            process's own platform. Pass it to prepare a dict for the other
-            platform, or to test.
-
-        Returns
-        -------
-        dict
-            `params` itself, so the call can wrap a load.
+        Paths already in the target form stay unchanged; a translated path
+        that does not exist is logged as a warning.
         """
         if platform is None:
             platform = sys.platform
@@ -340,51 +268,10 @@ class InferenceEngine(Engine):
 
     @staticmethod
     def get_engine_params(params: dict, name: str) -> dict:
-        """Look an engine up by name in a SAVED parameter dict, i.e. before
-        any engine has been built.
-
-        The counterpart to get_engine(), for the other side of the pickle.
-        `Engine.name` is a class attribute and `save()` stores it under the
-        'name' key, so one and the same name identifies an engine in a built
-        pipeline and in `InferenceEngine.save()`'s output -- which is what lets
-        a caller drop positional indices into params['engines'] entirely.
-
-        The entry is returned AS IS, not copied, so that writing to it writes
-        through to `params`:
-
-            InferenceEngine.get_engine_params(params,'DLEngine')['dl_model']                 = remapped_path
-            inf_engine = build_engine(**params)
-
-        That in-place edit is the whole point -- handing back a copy would turn
-        such a remap into a silent no-op, which is a worse failure than the
-        positional indexing this replaces.
-
-        Parameters
-        ----------
-        params : dict
-            A dict as produced by `InferenceEngine.save()`, i.e. carrying an
-            'engines' list of per-engine parameter dicts. The whole dict, not
-            its 'engines' value, so that callers never touch the structure.
-        name : str
-            The engine's `name`, e.g. 'DLEngine'.
-
-        Returns
-        -------
-        dict
-            That engine's parameter dict, still part of `params`.
-
-        Raises
-        ------
-        TypeError
-            If `params` is not a dict, `name` is not a string, or the entry
-            found is an already-built Engine rather than a parameter dict (use
-            get_engine() on the built pipeline for that).
-        KeyError
-            If `params` has no 'engines' key, or no engine of that name is in
-            it -- the message lists the names that are.
-        ValueError
-            If several entries carry that name, since returning the first
-            would silently hide the others.
+        """Parameter dict of the engine called name in a saved parameter dict.
+        Not a copy, so changes write through to params. Raises KeyError if
+        there is none, ValueError if several have that name and TypeError
+        for an already built engine.
         """
         if not isinstance(name, str):
             raise TypeError(f'Engine name must be {str}, received '
@@ -448,8 +335,9 @@ class InferenceEngine(Engine):
              frame_idx : int = None,
              **sources):
         """Runs all engines on the frame. sources are the values named in
-        the parameter 'sources', e.g. gt=boxes. Returns the output of every
-        engine by name, plus 'sensor' and the sources."""
+        'sources', e.g. gt=boxes. Returns every engine's output by name,
+        plus 'sensor' and the sources.
+        """
         if set(sources) != set(self.sources):
             raise ValueError(f'step() needs the sources {sorted(self.sources)}, '
                              f'got {sorted(sources)}.')
@@ -459,6 +347,9 @@ class InferenceEngine(Engine):
         inference = {'sensor': {'frame': frame, 'idx': frame_idx}, **sources}
         for engine_name,engine in self._inference_pipeline.items():
             args = {arg: inference[source] for arg, source in engine.inputs.items()}
+            if any(args[arg] is None for arg in self._required[engine_name]):
+                inference[engine_name] = None
+                continue
             try:
                 inference[engine_name] = engine(**args)
             except Exception:
@@ -480,12 +371,12 @@ class InferenceEngine(Engine):
         self._check_inputs()
 
     def _check_inputs(self) -> None:
-        """Each engine's inputs name the arguments of its __call__ (of the
-        target's update() for Update), each coming from 'sensor', a source or
-        an engine before it. An engine with check_inputs() checks its wiring
-        further, given the source engine per input (None for 'sensor' and
-        sources)."""
+        """Checks each engine's inputs against its __call__ (the target's
+        update() for Update): all arguments without default given, none
+        unknown, each from 'sensor', a source or an earlier engine.
+        """
         available = {'sensor', *self.sources}
+        self._required = {}
         for engine in self.engines:
             if engine.name in available:
                 raise ValueError(f"Engine name '{engine.name}' is used twice "
@@ -495,6 +386,7 @@ class InferenceEngine(Engine):
                       if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
             accepted = {p.name for p in params}
             required = {p.name for p in params if p.default is p.empty}
+            self._required[engine.name] = required
             given = set(engine.inputs)
             if not required <= given or not given <= accepted:
                 raise ValueError(f'Engine {engine.name} needs the inputs '
@@ -505,10 +397,6 @@ class InferenceEngine(Engine):
                     raise ValueError(f"Input '{arg}' of engine {engine.name} comes "
                                      f"from '{source}', which is neither 'sensor', "
                                      f"a source nor an engine before it.")
-            check = getattr(engine, 'check_inputs', None)
-            if callable(check):
-                check({arg: self._inference_pipeline.get(source)
-                       for arg, source in engine.inputs.items()})
             available.add(engine.name)
 
     def _check_engines(self):

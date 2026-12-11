@@ -153,8 +153,6 @@ class PatchPoseClassifier(Engine):
         return boxes
 
     def __call__(self, boxes: pd.DataFrame, frame: dict):
-        if boxes is None:
-            return None
         return self.classify(frame['frame'], boxes)
 
     def save(self):

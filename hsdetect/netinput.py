@@ -1,93 +1,20 @@
 """
-netinput.py
+Numpy helpers for the detector input, shared by training and inference
+(NetInput, DLEngine). Numpy only, so it can be imported without tensorflow.
 
-Single source of truth for the array the detector consumes. Deliberately
-numpy-only (no tensorflow, no hspy), so it can be imported from both ends of
-the pipeline:
+Scene level
+-----------
+The 'median' and 'raw' channels subtract a scene level from absolute sensor
+values (~3000 dK), so that 0 means "at scene temperature". Otherwise zero
+padding in the network and the masked corners become steps of ~3000 dK, far
+above the contrast of a person.
 
-  * TRAINING   -- video_dataset.build_frame_targets(), once per frame while
-                  the tf.data.Dataset is being built.
-  * INFERENCE  -- cv.preproc_engines (NetInput builds the net input) and
-                  dl_engines.DLEngine.__call__(), which forms the batch.
-
-Both paths MUST produce identical arrays, which is the only reason this lives
-in a module of its own rather than being inlined twice.
-
-It sits at the top level of the package, rather than next to its callers in
-hsdetect.dl, because hsdetect/dl/__init__.py star-imports the tensorflow-backed
-layer and model modules -- importing it from hsdetect.cv.preproc_engines would
-otherwise pull tensorflow into the preprocessing import chain.
-
-Two-channel input
------------------
-Channel 0 is the background-subtracted frame |I0 - B|, which sits at ~0..60 dK.
-Channel 1 is the frame as it entered background subtraction, i.e. absolute
-sensor values at ~3000 dK. Fed in unmodified, that DC level is a problem rather
-than information: the backbone convolves with padding="same", so a constant
-interior level becomes a step at every image border (the padding contributes 0
-where the image contributes ~3000) and at the boundary of ZeroCorners' mask.
-Measured on real frames, that step is ~55x the contrast of a person. BatchNorm
-does not absorb it, because it absorbs a *constant* offset and the offset stops
-being constant exactly at those boundaries.
-
-The fix is to remove the scene's own level, so that 0 means "at the temperature
-of the scene" rather than "absolute zero". Zero padding then extends the frame
-with ambient-temperature pixels, which is the sensible extrapolation, and the
-corners ZeroCorners writes read as ambient as well.
-
-That subtraction is done per frame rather than with a fixed constant because
-the scene level is a property of the deployment, not of the dataset: across the
-training recordings it was measured at 2999..3022 dK, but a 15 degC room sits
-near 2880 dK, and a fixed constant calibrated on the former would leave a
-residual DC roughly the size of a whole person in the latter.
-
-Subtracting it is the NetInput engine's job, so that it happens inside the
-engine chain which the training script and live inference both execute -- there
-is no second code path to keep in sync, and nothing has to be carried in
-metadata. This module only provides the two numpy primitives that engine uses,
-plus the batching helper.
-
-Estimating the scene level
---------------------------
-The median of the frame's valid pixels. Measured over 1543 annotated frames, a
-person in the frame moves it by at most 2 dK: a median is unaffected by a tail
-covering less than half the pixels, and box coverage stays below 14% in this
-setup. (If coverage could exceed ~50% -- a person close enough to fill the
-field of view -- the median would tip into the person's own values, and the
-median of BackgroundSub's background model, which excludes detections
-structurally, would be the robust alternative.)
-
-Two kinds of pixel are excluded from the estimate:
-
-  * exact zeros -- the mask written by ZeroCorners (the sensor's dead corners)
-    or by ShrinkCenter (its zero border). Those are not measurements; a real
-    reading is never 0 K.
-  * everything outside the sensor's detection mask, when the caller passes one.
-
-The two overlap by design, because whether the corners are already zeroed
-depends on where the caller sits in the chain: ZeroCorners runs BEFORE
-BackgroundSub in the training script and AFTER it live. The corners read
-~3030..3055 dK, i.e. ABOVE the scene rather than below, so counting them biases
-the estimate by ~0.5..1.1 dK. Passing the detection mask makes the estimate
-independent of that ordering.
-
-Preserving the mask
--------------------
-subtract_scene_level() maps exact zeros to exact zeros, so the mask keeps
-meaning the same thing in the subtracted frame. That is also what makes the
-ordering difference above harmless: live, the corners still hold sensor values
-when NetInput runs and are zeroed by ZeroCorners right afterwards; in the
-training script they are already zero and are left alone.
-
-The subtraction must happen before anything resamples the frame spatially.
-ShrinkCenter's INTER_AREA downscale averages across the boundary of the zeroed
-corners; run on absolute dK it produces intermediate values (a half-and-half
-pixel gives 0.5 * 3000 = 1500) that are neither data nor exactly zero, and
-subtracting the scene level afterwards would turn them into a ring of strongly
-negative values around the mask -- many times the full range of channel 0, i.e.
-exactly the kind of spurious high-contrast edge this is meant to remove. Run on
-already-subtracted values, the same average mixes 0 with values near 0 and
-correctly stays near 0. So NetInput belongs before ShrinkCenter in the chain.
+estimate_scene_level() takes the median of the valid pixels: not exactly 0
+(masked by ZeroCorners or ShrinkCenter) and, if given, inside the detection
+mask. A person covering less than half of the frame barely moves it.
+subtract_scene_level() keeps exact zeros at 0, so the mask stays a mask. It
+has to run before anything resamples the frame (ShrinkCenter), otherwise the
+averaged mask border turns into a ring of strongly negative values.
 """
 
 import numpy as np
@@ -156,22 +83,8 @@ def subtract_scene_level(frame_raw: np.ndarray, offset: float) -> np.ndarray:
 
 
 def make_net_input(frame: np.ndarray) -> np.ndarray:
-    """Convert a preprocessed frame into the array the model is called with.
-
-    Parameters
-    ----------
-    frame : np.ndarray
-        (H, W) or (H, W, 1) -- background-subtracted frame only; returned as
-        float32 (H, W, 1), so single-channel models behave exactly as before
-        this module existed.
-        (H, W, C) -- as produced by NetInput. Returned as float32, unchanged
-        otherwise.
-
-    Returns
-    -------
-    np.ndarray, float32, (H, W, C)
-        No batch axis -- the caller adds one.
-    """
+    """The frame as float32 (H, W, C); a 2-D frame becomes (H, W, 1). No
+    batch axis."""
     x = np.asarray(frame, dtype=np.float32)
 
     if x.ndim == 2:

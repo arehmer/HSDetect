@@ -17,10 +17,8 @@
     },
     {
       "name": "NetInput",
-      "inputs": { "bgsub": "BackgroundSub" },
-      "channels": [
-        "bgsub"
-      ],
+      "inputs": { "frame": "BackgroundSub" },
+      "channel": "bgsub",
       "raw_offset": 2931.5
     },
     {
