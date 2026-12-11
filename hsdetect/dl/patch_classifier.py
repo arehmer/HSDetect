@@ -162,9 +162,9 @@ class PatchPoseClassifier(Engine):
         boxes['pose_label'] = np.where(valid, (prob >= self.threshold).astype(int), -1)
         return boxes
 
-    def __call__(self, annotations: pd.DataFrame, inp: dict, net_input: dict):
+    def __call__(self, boxes: pd.DataFrame, inp: dict, net_input: dict):
         self._frames[int(inp['idx'])] = inp['frame']
-        if annotations is None:
+        if boxes is None:
             return None
         if net_input is None or net_input.get('idx') is None:
             frame = None
@@ -175,11 +175,11 @@ class PatchPoseClassifier(Engine):
         while len(self._frames) > self.MAX_FRAMES:
             del self._frames[min(self._frames)]
         if frame is None:
-            annotations = annotations.copy()
-            annotations['pose_score'] = np.nan
-            annotations['pose_label'] = -1
-            return annotations
-        return self.classify(frame, annotations)
+            boxes = boxes.copy()
+            boxes['pose_score'] = np.nan
+            boxes['pose_label'] = -1
+            return boxes
+        return self.classify(frame, boxes)
 
     def save(self):
         return {'name': self.name,

@@ -262,9 +262,9 @@ class BoxPoseClassifier(ClassifierEngine):
         w, h = frame_size
         self._frame_size = (int(w), int(h))
 
-    def __call__(self, bboxes : pd.DataFrame):
+    def __call__(self, boxes : pd.DataFrame):
         
-        return self.predict(None, bboxes)
+        return self.predict(None, boxes)
 
     def save(self):
         return {'name': self.name, 'model_file': self.model_file.as_posix()}

@@ -139,37 +139,37 @@ class YOLO_EnDecode_Engine(Engine):
         return pd.DataFrame(columns = self._columns(),
                             index = pd.Index([], name = 'id'))
 
-    def __call__(self, output : np.ndarray) -> pd.DataFrame:
+    def __call__(self, predictions : np.ndarray) -> pd.DataFrame:
 
-        if output is None:
+        if predictions is None:
             return self._empty_annotations()
 
-        output = np.asarray(output, dtype = np.float32)
-        if output.ndim == 3:
-            if output.shape[0] != 1:
-                raise ValueError(f'Expected batch size 1 but received {output.shape[0]}.')
-            output = output[0]
+        predictions = np.asarray(predictions, dtype = np.float32)
+        if predictions.ndim == 3:
+            if predictions.shape[0] != 1:
+                raise ValueError(f'Expected batch size 1 but received {predictions.shape[0]}.')
+            predictions = predictions[0]
 
         grid_h, grid_w = self.yolo_grid_size
         depth = 5 + self.yolo_n_classes
-        n_rows = output.shape[0]
-        if output.ndim != 2 or output.shape[1] != depth or n_rows % (grid_h * grid_w):
-            raise ValueError(f'Expected decoded output of shape '
+        n_rows = predictions.shape[0]
+        if predictions.ndim != 2 or predictions.shape[1] != depth or n_rows % (grid_h * grid_w):
+            raise ValueError(f'Expected decoded predictions of shape '
                              f'(grid_h * grid_w * n_anchors, {depth}) with grid '
-                             f'{self.yolo_grid_size}, got {output.shape}. Is the '
+                             f'{self.yolo_grid_size}, got {predictions.shape}. Is the '
                              f'model an ONNX export that includes the decoding?')
         n_anchors = n_rows // (grid_h * grid_w)
 
         # Threshold
-        rows = np.flatnonzero(output[:, 4] >= self.conf_threshold)
+        rows = np.flatnonzero(predictions[:, 4] >= self.conf_threshold)
         if len(rows) == 0:
             return self._empty_annotations()
 
         # Non-max suppression (greedy, class-agnostic). The kept boxes come
         # out ordered by descending confidence.
         if self.nms_iou_threshold is not None and len(rows) > 1:
-            boxes = output[rows, :4].astype(np.float64)
-            scores = output[rows, 4].astype(np.float64)
+            boxes = predictions[rows, :4].astype(np.float64)
+            scores = predictions[rows, 4].astype(np.float64)
             areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
             order = scores.argsort()[::-1]
             keep = []
@@ -187,7 +187,7 @@ class YOLO_EnDecode_Engine(Engine):
                 order = rest[iou <= self.nms_iou_threshold]
             rows = rows[keep]
 
-        det = output[rows].astype(np.float64)
+        det = predictions[rows].astype(np.float64)
         boxes = det[:, :4]
         if self.clip_boxes:
             h, w = self.img_size
