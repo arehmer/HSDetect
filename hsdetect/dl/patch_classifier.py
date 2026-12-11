@@ -11,11 +11,9 @@ Results are added as columns, as by BoxPoseClassifier:
     pose_score : P(lying) - threshold, >= 0 means lying
     pose_label : 1 = lying, 0 = not lying, -1 = box not classified
 
-In an InferenceEngine it follows the detector (YOLO_EnDecode_Engine or
-BgBoxFilter). The boxes belong to the frame index of NetInput, which
-temporal filters (PreprocEngAWA) delay against the raw input frame, so the
-raw frames are kept until that index is reached. classify() takes a frame
-and boxes directly, without a chain.
+In an InferenceEngine its inputs are the boxes (YOLO_EnDecode_Engine or
+BgBoxFilter) and the raw input frame. classify() takes a frame and boxes
+directly.
 """
 from pathlib import Path
 
@@ -56,23 +54,15 @@ def area_resize(window: np.ndarray, out: int) -> np.ndarray:
 class PatchPoseClassifier(Engine):
 
     name = 'PatchPoseClassifier'
-    # InferenceEngine passes the outputs of these engines as extra arguments
-    extra_inputs = ('input', 'NetInput')
-    # Raw frames kept at most while waiting for the delayed NetInput index
-    MAX_FRAMES = 32
 
-    def __init__(self, model_file, input, patch, max_box_side, threshold,
+    def __init__(self, model_file, patch, max_box_side, threshold,
                  positive_label, SensorType=None):
-        if input != 'raw':
-            raise ValueError(f"PatchPoseClassifier supports input 'raw' only, got {input!r}.")
         self.SensorType = SensorType
-        self.input = input
         self.patch = patch
         self.max_box_side = max_box_side
         self.threshold = threshold
         self.positive_label = positive_label
         self.model_file = model_file
-        self._frames = {}
 
     @property
     def model_file(self):
@@ -162,29 +152,14 @@ class PatchPoseClassifier(Engine):
         boxes['pose_label'] = np.where(valid, (prob >= self.threshold).astype(int), -1)
         return boxes
 
-    def __call__(self, boxes: pd.DataFrame, inp: dict, net_input: dict):
-        self._frames[int(inp['idx'])] = inp['frame']
+    def __call__(self, boxes: pd.DataFrame, frame: dict):
         if boxes is None:
             return None
-        if net_input is None or net_input.get('idx') is None:
-            frame = None
-        else:
-            idx = int(net_input['idx'])
-            frame = self._frames.get(idx)
-            self._frames = {k: v for k, v in self._frames.items() if k >= idx}
-        while len(self._frames) > self.MAX_FRAMES:
-            del self._frames[min(self._frames)]
-        if frame is None:
-            boxes = boxes.copy()
-            boxes['pose_score'] = np.nan
-            boxes['pose_label'] = -1
-            return boxes
-        return self.classify(frame, boxes)
+        return self.classify(frame['frame'], boxes)
 
     def save(self):
         return {'name': self.name,
                 'model_file': self.model_file,
-                'input': self.input,
                 'patch': self.patch,
                 'max_box_side': self.max_box_side,
                 'threshold': self.threshold,

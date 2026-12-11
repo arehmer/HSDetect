@@ -2,10 +2,12 @@
   "SensorType": 2,
   "engines": [
     {
-      "name": "ZeroCorners"
+      "name": "ZeroCorners",
+      "inputs": { "frame": "sensor" }
     },
     {
       "name": "BackgroundSub",
+      "inputs": { "frame": "ZeroCorners" },
       "N_init": 30,
       "bg": null,
       "bg_mask": null,
@@ -16,6 +18,7 @@
     },
     {
       "name": "NetInput",
+      "inputs": { "frame": "BackgroundSub" },
       "channels": [
         "bgsub"
       ],
@@ -23,10 +26,12 @@
     },
     {
       "name": "DLEngine",
+      "inputs": { "net_input": "NetInput" },
       "dl_model": "YOLOv2Tiny8X.onnx"
     },
     {
       "name": "YOLO_EnDecode_Engine",
+      "inputs": { "predictions": "DLEngine" },
       "yolo_grid_size": [
         15,
         20
@@ -38,8 +43,8 @@
     },
     {
       "name": "PatchPoseClassifier",
+      "inputs": { "boxes": "YOLO_EnDecode_Engine", "frame": "sensor" },
       "model_file": "pose_classifier.onnx",
-      "input": "raw",
       "patch": 32,
       "max_box_side": 64,
       "threshold": 0.5,

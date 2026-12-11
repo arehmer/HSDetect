@@ -111,13 +111,12 @@ class BgBoxFilter(PostprocEngine):
 
     Foreground: |frame - background| >= fg_thresh (dK), dilated by fg_dilate
     pixels. A box is kept if its IoU with the bounding rectangle of any
-    8-connected foreground blob is >= min_iou. InferenceEngine passes the
-    output of BackgroundSub as second argument (see extra_inputs); without an
-    established background the boxes are returned unchanged.
+    8-connected foreground blob is >= min_iou. bgsub is the output of
+    BackgroundSub; without an established background the boxes are returned
+    unchanged.
     """
 
     name = 'BgBoxFilter'
-    extra_inputs = ('BackgroundSub',)
 
     def __init__(self, **attr_dict):
         self.SensorType = attr_dict['SensorType']
@@ -160,15 +159,15 @@ class BgBoxFilter(PostprocEngine):
         x, y, w, h = stats[1:, :4].T.astype(np.float64)
         return np.stack([x, y, x + w, y + h], axis=1)
 
-    def blob_iou(self, boxes: pd.DataFrame, bg_out: dict):
+    def blob_iou(self, boxes: pd.DataFrame, bgsub: dict):
         """Per box the highest IoU with a foreground blob rectangle, None
         without an established background."""
-        frame = None if bg_out is None else bg_out.get('frame')
+        frame = None if bgsub is None else bgsub.get('frame')
         if frame is None:
             return None
-        bgsub = frame[..., 0] if frame.ndim == 3 else frame
+        diff = frame[..., 0] if frame.ndim == 3 else frame
         xyxy = boxes[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float64)
-        blobs = self.blobs(np.asarray(bgsub, dtype=np.float32))
+        blobs = self.blobs(np.asarray(diff, dtype=np.float32))
         if len(xyxy) == 0 or len(blobs) == 0:
             return np.zeros(len(xyxy))
         tl = np.maximum(xyxy[:, None, :2], blobs[None, :, :2])
@@ -178,10 +177,10 @@ class BgBoxFilter(PostprocEngine):
         area_b = np.prod(blobs[:, 2:] - blobs[:, :2], axis=1)
         return (inter / (area_a[:, None] + area_b[None, :] - inter)).max(axis=1)
 
-    def __call__(self, boxes: pd.DataFrame, bg_out: dict = None) -> pd.DataFrame:
+    def __call__(self, boxes: pd.DataFrame, bgsub: dict) -> pd.DataFrame:
         if len(boxes) == 0:
             return boxes
-        iou = self.blob_iou(boxes, bg_out)
+        iou = self.blob_iou(boxes, bgsub)
         if iou is None:
             return boxes
         return boxes.loc[iou >= self.min_iou]

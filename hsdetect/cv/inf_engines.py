@@ -12,6 +12,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+import inspect
 import logging
 import re
 import sys
@@ -86,8 +87,9 @@ def _remap_path(path: str, to_windows: bool) -> str:
 
 
 class InferenceEngine(Engine):
-    """Wraps a trained YOLOv2Tiny model and any number of pre- or post-
-    processing engines into a frame-by-frame inference engine.
+    """Runs a list of engines frame by frame. Each engine's parameters
+    contain 'inputs': its __call__ argument names mapped to 'sensor' (the frame
+    given to step()) or to the name of an engine before it.
     """
     
     name = 'InferenceEngine'
@@ -125,12 +127,19 @@ class InferenceEngine(Engine):
         for engine in engines:
 
             if isinstance(engine,dict):
-                built_engines.append(build_engine(**self._with_sensor_type(engine)))
+                params = dict(engine)
+                inputs = params.pop('inputs', None)
+                engine = build_engine(**self._with_sensor_type(params))
             elif isinstance(engine,Engine):
                 self._check_sensor_type(engine.name, getattr(engine, 'SensorType', None))
-                built_engines.append(engine)
+                inputs = getattr(engine, 'inputs', None)
             else:
                 raise Exception(f'Engine {engine} not recognized.')
+            if not isinstance(inputs, dict):
+                raise ValueError(f"Engine {engine.name} needs 'inputs', a dict "
+                                 f"of argument name -> source.")
+            engine.inputs = dict(inputs)
+            built_engines.append(engine)
         
         # Assign built engines to member attribute
         self._engines = built_engines
@@ -419,8 +428,9 @@ class InferenceEngine(Engine):
     def save(self):
         params = super().save()
         params.pop('engine_names')
-        for engine_params in params['engines']:
+        for engine, engine_params in zip(self.engines, params['engines']):
             engine_params.pop('SensorType', None)
+            engine_params['inputs'] = dict(engine.inputs)
         return params
 
     def step(self,
@@ -443,21 +453,14 @@ class InferenceEngine(Engine):
         # Initialize a dictionary for storing the input, intermediate results,
         # and final output of the inference pipeline
         inference = {}
-        inference['input'] = {'frame':frame, 
+        inference['sensor'] = {'frame':frame, 
                               'idx': frame_idx}    # the first element is the raw frame
                
         # Run all engines after each other in the order that they were given
         for engine_name,engine in self._inference_pipeline.items():
-            
-            # print(f'Processing engine: {engine_name}')
-            # Obtain the input to the engine from self.IOmapping
-            engine_input = self.IOmapping[engine_name]
-            
-            # Feed the input (plus the outputs of the engines named in
-            # extra_inputs) to the engine, and store its output under its name
-            extra = [inference[name] for name in getattr(engine, 'extra_inputs', ())]
+            args = {arg: inference[source] for arg, source in engine.inputs.items()}
             try:
-                inference[engine_name] = engine(inference[engine_input], *extra)
+                inference[engine_name] = engine(**args)
             except Exception:
                 logger.exception("Engine %s failed", engine_name)
                 raise
@@ -512,8 +515,7 @@ class InferenceEngine(Engine):
         # The inference pipeline is just an ordered dict of engines
         self._inference_pipeline = {engine.name : engine for engine in self.engines}
         
-        # Create an input/output mapping from the engines' names and their order
-        self._determineIOMapping()
+        self._check_inputs()
 
         # Fail here, rather than once a frame reaches the model, if the
         # preprocessing chain and the model disagree on the channel count
@@ -560,22 +562,30 @@ class InferenceEngine(Engine):
                 f'built for {model_shape[-1]} channel(s) (input_shape '
                 f'{tuple(model_shape)}).')
 
-    def _determineIOMapping(self) -> None:
-        
-        # Dictionary that maps engine.name -> engine input 
-        IOmapping = {}
-        
-        # The first engine in the row always obtains the input frame
-        IOmapping[self.engines[0].name] = 'input'
-        
-        # The subsequent engines obtain the output from the previous frame 
-        # as input
-        for engine_curr, engine_prev in zip(self.engines[1::],self.engines[0:-1]):
-            IOmapping[engine_curr.name] = engine_prev.name
-        
-        # Store the mapping as attribute
-        self.IOmapping = IOmapping
-        
+    def _check_inputs(self) -> None:
+        """Each engine's inputs name the arguments of its __call__, each
+        coming from 'sensor' or an engine before it."""
+        available = {'sensor'}
+        for engine in self.engines:
+            if engine.name in available:
+                raise ValueError(f"Engine name '{engine.name}' is used twice "
+                                 f"or is 'sensor'.")
+            params = [p for p in inspect.signature(engine.__call__).parameters.values()
+                      if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+            accepted = {p.name for p in params}
+            required = {p.name for p in params if p.default is p.empty}
+            given = set(engine.inputs)
+            if not required <= given or not given <= accepted:
+                raise ValueError(f'Engine {engine.name} needs the inputs '
+                                 f'{sorted(required)} and accepts {sorted(accepted)}, '
+                                 f'got {sorted(given)}.')
+            for arg, source in engine.inputs.items():
+                if source not in available:
+                    raise ValueError(f"Input '{arg}' of engine {engine.name} comes "
+                                     f"from '{source}', which is neither 'sensor' "
+                                     f"nor an engine before it.")
+            available.add(engine.name)
+
     def _check_engines(self):
         
         for engine in self.engines:

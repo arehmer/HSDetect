@@ -49,8 +49,8 @@ class PreprocEngine(Engine):
         self.SensorType = SensorType
     
 
-    def __call__(self,data):
-        return self.process(data)
+    def __call__(self, frame):
+        return self.process(frame)
     
     def step(self,data:dict,**kwargs):
         return self._process_frame(frame = data['frame'],
@@ -291,10 +291,10 @@ class BackgroundSub(PreprocEngine):
 
     # ---- Step 1: background construction -------------------------------
 
-    def __call__(self,data,**kwargs):
+    def __call__(self, frame, **kwargs):
         """ Call function only calls process. call() ist for compatibility with
         dl models, process() for compatibility with cv models. """
-        return self.process(data,**kwargs)
+        return self.process(frame,**kwargs)
     
     def step(self,data:dict,**kwargs):
         return self._process_frame(frame = data['frame'],

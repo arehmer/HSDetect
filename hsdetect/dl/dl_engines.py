@@ -73,9 +73,9 @@ class DLEngine(Engine):
             return None
         return tuple(self._session.get_inputs()[0].shape[1:])
 
-    def __call__(self,data):
+    def __call__(self, net_input):
 
-        frame = data['frame']
+        frame = net_input['frame']
 
         if frame is None:
             return None
