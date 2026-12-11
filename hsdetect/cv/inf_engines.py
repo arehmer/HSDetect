@@ -479,55 +479,12 @@ class InferenceEngine(Engine):
         
         self._check_inputs()
 
-        # Fail here, rather than once a frame reaches the model, if the
-        # preprocessing chain and the model disagree on the channel count
-        self._check_input_channels()
-        
-                    
-        
-    def _check_input_channels(self) -> None:
-        """Check the chain before any frame runs: a DLEngine needs NetInput
-        with as many channels as the model input, and BackgroundSub
-        (stack_raw = True) is there exactly when NetInput's 'bgsub' or
-        BgBoxFilter uses it. Otherwise a mismatch shows up only as a
-        per-frame exception inside the model.
-        """
-        bg_engine = self._inference_pipeline.get('BackgroundSub')
-        net_input = self._inference_pipeline.get('NetInput')
-        box_filter = self._inference_pipeline.get('BgBoxFilter')
-        dl_engine = self._inference_pipeline.get('DLEngine')
-
-        if box_filter is not None and bg_engine is None:
-            raise ValueError('BgBoxFilter needs BackgroundSub.')
-        if dl_engine is not None and net_input is None:
-            raise ValueError('DLEngine needs NetInput in the chain.')
-        if net_input is None:
-            return
-
-        uses_bg = 'bgsub' in net_input.channels or box_filter is not None
-        if 'bgsub' in net_input.channels and bg_engine is None:
-            raise ValueError("NetInput channel 'bgsub' needs BackgroundSub "
-                             "with stack_raw = True.")
-        if bg_engine is not None and not uses_bg:
-            raise ValueError(f'NetInput channels {net_input.channels} do not '
-                             f'use BackgroundSub and there is no BgBoxFilter, '
-                             f'remove it from the chain.')
-        if bg_engine is not None and not bg_engine.stack_raw:
-            raise ValueError('NetInput after BackgroundSub needs '
-                             'stack_raw = True.')
-
-        model_shape = getattr(dl_engine, 'input_shape', None)
-        if model_shape is not None and len(net_input.channels) != model_shape[-1]:
-            raise ValueError(
-                f'Channel mismatch between preprocessing and model: '
-                f'NetInput emits {net_input.channels}, but the model was '
-                f'built for {model_shape[-1]} channel(s) (input_shape '
-                f'{tuple(model_shape)}).')
-
     def _check_inputs(self) -> None:
         """Each engine's inputs name the arguments of its __call__ (of the
         target's update() for Update), each coming from 'sensor', a source or
-        an engine before it."""
+        an engine before it. An engine with check_inputs() checks its wiring
+        further, given the source engine per input (None for 'sensor' and
+        sources)."""
         available = {'sensor', *self.sources}
         for engine in self.engines:
             if engine.name in available:
@@ -548,6 +505,10 @@ class InferenceEngine(Engine):
                     raise ValueError(f"Input '{arg}' of engine {engine.name} comes "
                                      f"from '{source}', which is neither 'sensor', "
                                      f"a source nor an engine before it.")
+            check = getattr(engine, 'check_inputs', None)
+            if callable(check):
+                check({arg: self._inference_pipeline.get(source)
+                       for arg, source in engine.inputs.items()})
             available.add(engine.name)
 
     def _check_engines(self):

@@ -7,8 +7,7 @@ the pipeline:
 
   * TRAINING   -- video_dataset.build_frame_targets(), once per frame while
                   the tf.data.Dataset is being built.
-  * INFERENCE  -- cv.preproc_engines (BackgroundSub stacks the channels,
-                  NetInput builds the net input from them) and
+  * INFERENCE  -- cv.preproc_engines (NetInput builds the net input) and
                   dl_engines.DLEngine.__call__(), which forms the batch.
 
 Both paths MUST produce identical arrays, which is the only reason this lives
@@ -46,7 +45,7 @@ Subtracting it is the NetInput engine's job, so that it happens inside the
 engine chain which the training script and live inference both execute -- there
 is no second code path to keep in sync, and nothing has to be carried in
 metadata. This module only provides the two numpy primitives that engine uses,
-plus the stacking and batching helpers.
+plus the batching helper.
 
 Estimating the scene level
 --------------------------
@@ -89,10 +88,6 @@ negative values around the mask -- many times the full range of channel 0, i.e.
 exactly the kind of spurious high-contrast edge this is meant to remove. Run on
 already-subtracted values, the same average mixes 0 with values near 0 and
 correctly stays near 0. So NetInput belongs before ShrinkCenter in the chain.
-
-Consequence: from BackgroundSub onwards the pipeline's frame is float32 when it
-carries two channels. The purely spatial engines downstream must therefore not
-cast it to uint16.
 """
 
 import numpy as np
@@ -158,39 +153,6 @@ def subtract_scene_level(frame_raw: np.ndarray, offset: float) -> np.ndarray:
     return np.where(raw == 0.0,
                     np.float32(0.0),
                     raw - np.float32(offset)).astype(np.float32)
-
-
-def stack_channels(frame_bgsub: np.ndarray,
-                   frame_raw: np.ndarray = None) -> np.ndarray:
-    """Stack the background-subtracted frame (channel 0) and the frame that
-    entered background subtraction (channel 1) into one float32 (H, W, 2)
-    array.
-
-    Stacking only -- building the net input channels from it is NetInput's
-    job.
-
-    Returns the background-subtracted frame unchanged -- same array, same
-    dtype, including None -- if `frame_raw` is None, so a pipeline that
-    carries no raw channel produces single-channel input.
-    """
-    if frame_raw is None or frame_bgsub is None:
-        return frame_bgsub
-
-    bgsub = np.asarray(frame_bgsub)
-    raw = np.asarray(frame_raw)
-
-    # Tolerate either being stored with a trailing singleton channel axis.
-    if bgsub.ndim == 3 and bgsub.shape[-1] == 1:
-        bgsub = bgsub[..., 0]
-    if raw.ndim == 3 and raw.shape[-1] == 1:
-        raw = raw[..., 0]
-
-    if bgsub.shape != raw.shape:
-        raise ValueError(f'Background-subtracted frame {bgsub.shape} and raw '
-                         f'frame {raw.shape} have different shapes.')
-
-    return np.stack([bgsub.astype(np.float32),
-                     raw.astype(np.float32)], axis=-1)
 
 
 def make_net_input(frame: np.ndarray) -> np.ndarray:

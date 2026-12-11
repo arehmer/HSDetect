@@ -73,6 +73,16 @@ class DLEngine(Engine):
             return None
         return tuple(self._session.get_inputs()[0].shape[1:])
 
+    def check_inputs(self, sources: dict) -> None:
+        """Raises if the engine feeding net_input emits another number of
+        channels than the model takes."""
+        channels = getattr(sources.get('net_input'), 'channels', None)
+        shape = self.input_shape
+        if channels is not None and shape is not None and len(channels) != shape[-1]:
+            raise ValueError(f'Channel mismatch between preprocessing and model: '
+                             f'{sources["net_input"].name} emits {channels}, but the '
+                             f'model takes {shape[-1]} channel(s) (input_shape {shape}).')
+
     def __call__(self, net_input):
 
         frame = net_input['frame']

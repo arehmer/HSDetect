@@ -13,12 +13,11 @@
       "bg_mask": null,
       "box_pad": 5,
       "decay": 0.95,
-      "stack_raw": true,
       "thresh_update": 10
     },
     {
       "name": "NetInput",
-      "inputs": { "frame": "BackgroundSub" },
+      "inputs": { "bgsub": "BackgroundSub" },
       "channels": [
         "bgsub"
       ],

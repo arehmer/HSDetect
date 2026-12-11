@@ -162,10 +162,9 @@ class BgBoxFilter(PostprocEngine):
     def blob_iou(self, boxes: pd.DataFrame, bgsub: dict):
         """Per box the highest IoU with a foreground blob rectangle, None
         without an established background."""
-        frame = None if bgsub is None else bgsub.get('frame')
-        if frame is None:
+        diff = None if bgsub is None else bgsub.get('frame')
+        if diff is None:
             return None
-        diff = frame[..., 0] if frame.ndim == 3 else frame
         xyxy = boxes[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float64)
         blobs = self.blobs(np.asarray(diff, dtype=np.float32))
         if len(xyxy) == 0 or len(blobs) == 0:

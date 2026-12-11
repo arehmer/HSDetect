@@ -12,8 +12,7 @@ import cv2
 import pandas as pd
 import warnings
 
-from hsdetect.netinput import (stack_channels,
-                              estimate_scene_level,
+from hsdetect.netinput import (estimate_scene_level,
                               subtract_scene_level)
 
 from hsdetect import Engine
@@ -221,7 +220,6 @@ class BackgroundSub(PreprocEngine):
         self.bg = attr_dict.pop('bg',None)
         self.bg_mask = attr_dict.pop('bg_mask',None)
         self.box_pad = attr_dict.pop('box_pad')
-        self.stack_raw = attr_dict.pop('stack_raw')
         
 
         # Internal bookkeeping state mirroring the C++ BackSub class's
@@ -280,14 +278,6 @@ class BackgroundSub(PreprocEngine):
     @box_pad.setter
     def box_pad(self,box_pad:int):
         self._box_pad = box_pad       
-
-    @property
-    def stack_raw(self):
-        return self._stack_raw
-
-    @stack_raw.setter
-    def stack_raw(self,stack_raw:bool):
-        self._stack_raw = bool(stack_raw)
 
     # ---- Step 1: background construction -------------------------------
 
@@ -465,26 +455,6 @@ class BackgroundSub(PreprocEngine):
         
         backsub_frame = self.subtract(frame)
         
-        # Stack the background-subtracted frame (channel 0) and the frame that
-        # entered the subtraction (channel 1) into a single (H,W,2) array, and
-        # hand that on as 'frame'. The engines downstream of this one
-        # (ZeroCorners, ShrinkCenter) are purely spatial and channel-agnostic,
-        # so carrying the second channel inside 'frame' -- rather than as an
-        # extra dict key, which PreprocEngine.process() would drop anyway --
-        # is what makes them apply their geometry to BOTH channels identically.
-        # Returns backsub_frame unchanged (incl. None, before the background is
-        # established) if there is no raw channel to add; otherwise float32.
-        # Channel 1 is still in absolute sensor units: NetInput builds the net
-        # input from it and has to come next, before anything resamples the
-        # frame.
-        #
-        # Gated by stack_raw (default False) so that a pipeline built for a
-        # single-channel model -- including every engine dict saved before
-        # the second channel existed, which carries no stack_raw key and so
-        # falls back to the default -- keeps emitting a 2-D frame.
-        if self.stack_raw:
-            backsub_frame = stack_channels(backsub_frame, frame)
-        
         # Prepare dictionary for return
         return_dict = {}    
         return_dict.update(kwargs)                # keep passed kwargs
@@ -500,16 +470,16 @@ class BackgroundSub(PreprocEngine):
 
 
 class NetInput(PreprocEngine):
-    """Builds the detector input from the frame of BackgroundSub with
-    stack_raw=True (channel 0 frame - background, channel 1 frame) or,
-    without 'bgsub' in channels, from the (H, W) frame of ZeroCorners.
+    """Builds the detector input of shape (H, W, len(channels)).
 
     channels: model input channels in order, any of
-        'bgsub'   background subtracted frame
+        'bgsub'   background subtracted frame, from the input bgsub (the
+                  output of BackgroundSub)
         'median'  frame minus its scene level (median, see hsdetect.netinput)
         'raw'     frame minus the fixed raw_offset (dK)
-    Exact zeros (masked corners) stay 0 in 'median' and 'raw'. Must run
-    before any engine that resamples the frame.
+    'median' and 'raw' come from the input frame, e.g. the output of
+    ZeroCorners. Exact zeros (masked corners) stay 0 in 'median' and 'raw'.
+    Must run before any engine that resamples the frame.
     """
 
     name = 'NetInput'
@@ -543,44 +513,38 @@ class NetInput(PreprocEngine):
             raise ValueError("Channel 'raw' needs a raw_offset.")
         self._raw_offset = None if raw_offset is None else float(raw_offset)
 
+    def check_inputs(self, sources: dict) -> None:
+        """Raises if an input needed for the channels is not wired."""
+        needed = set()
+        if 'bgsub' in self.channels:
+            needed.add('bgsub')
+        if 'median' in self.channels or 'raw' in self.channels:
+            needed.add('frame')
+        if not needed <= set(sources):
+            raise ValueError(f'NetInput with channels {self.channels} needs the '
+                             f'inputs {sorted(needed)}, got {sorted(sources)}.')
+
     def _scene_level(self, frame_raw: np.ndarray):
         mask = getattr(self._tparray, '_detection_mask', None)
         if mask is not None:
             mask = np.asarray(mask).astype(bool)
         return estimate_scene_level(frame_raw, mask)
 
-    def _process_frame(self, frame: np.ndarray, idx: int, **kwargs) -> dict:
-        if frame is not None:
-            if frame.ndim == 3 and frame.shape[-1] == 2:
-                bgsub = np.asarray(frame[..., 0], dtype=np.float32)
-                raw = frame[..., 1]
-            elif frame.ndim == 2 and 'bgsub' not in self.channels:
-                raw = frame
+    def __call__(self, bgsub: dict = None, frame: dict = None) -> dict:
+        """Net input under 'frame', None while bgsub has no background."""
+        idx = (bgsub if bgsub is not None else frame)['idx']
+        if bgsub is not None and bgsub['frame'] is None:
+            return {'frame': None, 'idx': idx}
+        parts = []
+        for name in self.channels:
+            if name == 'bgsub':
+                parts.append(np.asarray(bgsub['frame'], dtype=np.float32))
+            elif name == 'median':
+                parts.append(subtract_scene_level(frame['frame'],
+                                                  self._scene_level(frame['frame'])))
             else:
-                raise ValueError(f'NetInput with channels {self.channels} got a '
-                                 f'frame of shape {frame.shape}: needs (H, W, 2) '
-                                 f'from BackgroundSub (stack_raw=True) for '
-                                 f"'bgsub', else (H, W).")
-            parts = []
-            for name in self.channels:
-                if name == 'bgsub':
-                    parts.append(bgsub)
-                elif name == 'median':
-                    parts.append(subtract_scene_level(raw, self._scene_level(raw)))
-                else:
-                    parts.append(subtract_scene_level(raw, self.raw_offset))
-            frame = np.stack(parts, axis=-1)
-
-        return_dict = {}
-        return_dict.update(kwargs)          # keep passed kwargs
-        return_dict['frame'] = frame
-        return_dict['idx'] = idx
-        return return_dict
-
-    def process(self, data, **kwargs):
-        if not isinstance(data, dict):
-            raise NotImplementedError('NetInput processes single frames only.')
-        return super().process(data, **kwargs)
+                parts.append(subtract_scene_level(frame['frame'], self.raw_offset))
+        return {'frame': np.stack(parts, axis=-1), 'idx': idx}
 
     def reset(self):
         return None
@@ -608,15 +572,8 @@ class ZeroCorners(PreprocEngine):
             
             return return_dict
         
-        if frame.ndim == 2:
-            # Unchanged behaviour for a single-channel frame: cast (which also
-            # makes the defensive copy the in-place masking below relies on).
-            frame = frame.astype(np.uint16)
-        else:
-            # From BackgroundSub on, the frame may carry a second, already
-            # normalized channel (see hsdetect.netinput) and is then float32.
-            # Casting that to uint16 would truncate it, so only copy.
-            frame = frame.copy()
+        # Copy, the masking below works in place
+        frame = frame.copy()
         
         # Obtain detection mask [0,1] and convert to boolean
         detection_mask = self._tparray._detection_mask.astype(bool)
