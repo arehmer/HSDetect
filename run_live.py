@@ -42,19 +42,28 @@ GREEN, RED, GRAY, YELLOW, WHITE = (0, 255, 0), (0, 0, 255), (160, 160, 160), (0,
 
 class Pipeline:
     """Engine built from the parameter file in a model folder, with one call
-    per frame returning (frame to show, boxes)."""
+    per frame returning (frame to show, boxes). bgsub: frame minus background
+    of the last call, None without a valid background."""
+
+    BACKGROUND_ENGINES = ('BackgroundSub', 'BackSub')
 
     def __init__(self, folder: Path):
         self.folder = folder
         self.engine = build_engine(**load_engine_params(find_engine_params_file(folder)))
         self.is_tracktor = isinstance(self.engine, Tracktor)
         self.SensorType = self.engine.SensorType
+        self.bgsub = None
 
     def __call__(self, frame: np.ndarray, idx: int):
         if self.is_tracktor:
             res = self.engine.process({'frame': frame, 'idx': idx})
+            bg = res.get('bg')
+            self.bgsub = None if bg is None else \
+                np.asarray(res['frame_pre'], np.float32) - bg
             return res['frame_pre'], res['detections']
         res = self.engine(frame, idx)
+        sub = next((res[n] for n in self.BACKGROUND_ENGINES if res.get(n) is not None), None)
+        self.bgsub = None if sub is None else sub['frame']
         last = self.engine.engine_names[-1]
         boxes = res[last]
         if boxes is not None and 'pose_score' in boxes:

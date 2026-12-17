@@ -11,6 +11,7 @@ Controls
     Background            30 background frames at the start of a new video
     Delay [s]             wait before the background starts
     Restart, Delay [s]    pipeline with a background: new pipeline after the delay
+    Frame / BgSub (b)     pipeline with a background: frame or frame minus background
     Play / Pause (Space)  file: playback at the frame rate of the recording
     Circle, −Median (m),  sensor circle, white outside, colour scale from inside;
     °C / dK               frame minus its median, unit
@@ -68,6 +69,7 @@ LAYOUT = {
     'restart': [0.35, 0.03, 0.105, 0.05],       # pipeline mode, with the delay
     'status': (0.96, 0.055),
     'play': [0.04, 0.035, 0.12, 0.045],
+    'bgsub': [0.465, 0.03, 0.105, 0.05],        # pipeline with a background
 }
 
 
@@ -85,9 +87,6 @@ def text_color(im, value) -> str:
     return 'k' if 0.299 * r + 0.587 * g + 0.114 * b > 0.5 else 'w'
 
 
-BACKGROUND_ENGINES = ('BackgroundSub', 'BackSub')
-
-
 def has_background(pipeline) -> bool:
     """The pipeline (run_live.Pipeline) has a background engine."""
     def names(value):
@@ -98,7 +97,7 @@ def has_background(pipeline) -> bool:
         elif isinstance(value, (list, tuple)):
             for v in value:
                 yield from names(v)
-    return any(n in BACKGROUND_ENGINES for n in names(pipeline.engine.save()))
+    return any(n in pipeline.BACKGROUND_ENGINES for n in names(pipeline.engine.save()))
 
 
 def detection_mask(shape: tuple, array_type=None, sensor_type=None):
@@ -147,6 +146,9 @@ class Viewer:
         self.mode = 'Pipeline' if pipeline else 'Stream'
         self.celsius = False
         self.minus_median = False
+        self.show_bgsub = False         # pipeline: frame minus background instead of the frame
+        self.bgsub_shown = False        # the current image is a background subtraction
+        self.frames = (None, None)      # (frame, bgsub) of the last pipeline call
         self.show_circle = False
         self.clim = None
         self.raw = None                 # last frame of the source
@@ -208,6 +210,9 @@ class Viewer:
 
         self.btn_play = None
         self.radio_mode = None
+        self.btn_bgsub = None
+        if self.restartable:
+            self.btn_bgsub = self._button('bgsub', 'BgSub', self.toggle_bgsub)
         if not self.live:
             self.btn_play = self._button('play', 'Play', self.toggle_play)
         elif self.recorder is not None:
@@ -255,8 +260,8 @@ class Viewer:
         self.btn_save = self._button('save', 'Save', self.save_record)
         self.texts += [self.delay_label, self.delay_box.text_disp,
                        *self.radio_mode.labels, *self.check_bg.labels]
-        self.record_widgets = [self.check_bg.ax, self.delay_box.ax, self.btn_start.ax,
-                               self.btn_save.ax, self.delay_label]
+        self.record_widgets = [self.check_bg, self.delay_box, self.btn_start,
+                               self.btn_save, self.delay_label]
 
         # Pipeline mode with a background: restart after a delay
         self.pipe_delay_label = self.fig.text(*LAYOUT['delay_label'], 'Delay [s]',
@@ -265,8 +270,9 @@ class Viewer:
                                       textalignment='center')
         self.btn_restart = self._button('restart', 'Restart', self.toggle_restart)
         self.texts += [self.pipe_delay_label, self.pipe_delay_box.text_disp]
-        self.pipe_widgets = [self.pipe_delay_label, self.pipe_delay_box.ax,
-                             self.btn_restart.ax]
+        self.pipe_widgets = [self.pipe_delay_label, self.pipe_delay_box, self.btn_restart]
+        if self.btn_bgsub is not None:
+            self.pipe_widgets.append(self.btn_bgsub)
 
         self.status_timer = self.fig.canvas.new_timer(interval=STATUS_MS)
         self.status_timer.add_callback(self._update_status)
@@ -409,11 +415,13 @@ class Viewer:
         """(frame to show, boxes) of the pipeline."""
         try:
             shown, boxes = self.pipeline(np.asarray(raw, np.uint16), self.idx)
+            self.frames = (shown, self.pipeline.bgsub)
         except Exception as e:
             if self.error is None:
                 traceback.print_exc()
             self.error = f'pipeline error: {e}'
             shown, boxes = raw, None
+            self.frames = (None, None)
         self.idx += 1
         return shown, boxes
 
@@ -421,10 +429,11 @@ class Viewer:
 
     def _show(self, raw: np.ndarray, run_pipeline: bool):
         shown, boxes = raw, None
+        self.frames = (None, None)
         if run_pipeline and self.pipeline is not None:
             shown, boxes = self._run_pipeline(raw)
         self.raw = raw
-        self.shown = np.asarray(shown, dtype=np.float32)
+        self._set_shown(shown)
         self.image = self._display(self.shown)
         self.im.set_data(self.image)
         self._follow_clim(self.image)
@@ -435,6 +444,20 @@ class Viewer:
             self._set_info(self._live_info() if self.live else self._file_info())
         self._redraw_values()
         self.fig.canvas.draw_idle()
+
+    def _set_shown(self, shown):
+        """The frame, or with BgSub on its background subtraction once valid."""
+        bgsub = self.frames[1]
+        shown_before = self.bgsub_shown
+        self.bgsub_shown = self.show_bgsub and bgsub is not None
+        if self.bgsub_shown != shown_before:
+            self.clim = None            # other value range, e.g. once the background is valid
+        self.shown = np.asarray(bgsub if self.bgsub_shown else shown, dtype=np.float32)
+
+    @property
+    def _diff(self) -> bool:
+        """The image is a difference (around 0): minus median or background."""
+        return self.minus_median or self.bgsub_shown
 
     def _set_info(self, text: str, color: str = 'black'):
         if self.info.get_text() != text or self.info.get_color() != color:
@@ -463,10 +486,10 @@ class Viewer:
             self.clim += CLIM_ALPHA * (np.array([lo, hi]) - self.clim)
         vmin, vmax = self.clim
         vmax = max(vmax, vmin + 1)
-        if self.minus_median:
+        if self._diff:
             a = max(abs(vmin), abs(vmax), 1.0)
             vmin, vmax = -a, a
-        self.im.set_cmap(CMAP_MEDIAN if self.minus_median else CMAP)
+        self.im.set_cmap(CMAP_MEDIAN if self._diff else CMAP)
         self.im.set_clim(vmin, vmax)
         self._update_colorbar()
 
@@ -474,7 +497,7 @@ class Viewer:
         """Ticks at round values of the current unit."""
         vmin, vmax = self.im.get_clim()
         locator = MaxNLocator(nbins=6)
-        if self.celsius and self.minus_median:
+        if self.celsius and self._diff:
             ticks_k = locator.tick_values(vmin / 10, vmax / 10)
             ticks, labels = ticks_k * 10, [f'{k:+.1f}' for k in ticks_k]
         elif self.celsius:
@@ -482,7 +505,7 @@ class Viewer:
             ticks, labels = celsius_to_dk(ticks_c), [f'{c:.1f}' for c in ticks_c]
         else:
             ticks = locator.tick_values(vmin, vmax)
-            labels = [f'{t:+.0f}' if self.minus_median else f'{t:.0f}' for t in ticks]
+            labels = [f'{t:+.0f}' if self._diff else f'{t:.0f}' for t in ticks]
         self.cbar.ax.set_title(self._unit(), fontsize=FONTSIZE)
         inside = (ticks >= vmin) & (ticks <= vmax)
         self.cbar.set_ticks(ticks[inside], labels=np.array(labels)[inside])
@@ -578,6 +601,16 @@ class Viewer:
         self._set_unit_button()
         self._redraw()
 
+    def toggle_bgsub(self):
+        if self.btn_bgsub is None:
+            return
+        self.show_bgsub = not self.show_bgsub
+        self.btn_bgsub.label.set_text('Frame' if self.show_bgsub else 'BgSub')
+        if self.frames[0] is not None:
+            self._set_shown(self.frames[0])
+        self._set_unit_button()
+        self._redraw()
+
     def toggle_unit(self):
         self.celsius = not self.celsius
         self._set_unit_button()
@@ -593,11 +626,11 @@ class Viewer:
         celsius = self.celsius if celsius is None else celsius
         if not celsius:
             return 'dK'
-        return 'K' if self.minus_median else '°C'
+        return 'K' if self._diff else '°C'
 
     def _format_value(self, value) -> str:
         value = float(value)
-        if self.minus_median:
+        if self._diff:
             return f'{value / 10:+.1f}' if self.celsius else f'{value:+.0f}'
         if self.celsius:
             return f'{float(dk_to_celsius(value)):.1f}'
@@ -627,10 +660,16 @@ class Viewer:
         self._update_status()
 
     def _show_record_widgets(self):
-        for widget in self.record_widgets:
-            widget.set_visible(self.mode == 'Record')
-        for widget in self.pipe_widgets:
-            widget.set_visible(self.mode == 'Pipeline' and self.restartable)
+        record = self.mode == 'Record'
+        pipe = self.mode == 'Pipeline' and self.restartable
+        for widgets, on in ((self.record_widgets, record), (self.pipe_widgets, pipe)):
+            for widget in widgets:
+                if hasattr(widget, 'ax'):
+                    # Hidden widgets still get clicks, so they are switched off too
+                    widget.ax.set_visible(on)
+                    widget.active = on
+                else:
+                    widget.set_visible(on)
         self.fig.canvas.draw_idle()
 
     def _update_status(self):
@@ -722,16 +761,18 @@ class Viewer:
         if self.btn_start.label.get_text() != label:
             self.btn_start.label.set_text(label)
             self.fig.canvas.draw_idle()
-        self.btn_save.set_active(rec.has_file and st['state'] != 'background')
-        self.btn_save.label.set_color('black' if self.btn_save.get_active() else 'grey')
+        record = self.mode == 'Record'
+        save_on = rec.has_file and st['state'] != 'background'
+        self.btn_save.active = record and save_on
+        self.btn_save.label.set_color('black' if save_on else 'grey')
         # Background only for a new video, the delay only for the background
         new = st['state'] == 'idle'
         if not new and self.check_bg.get_status()[0]:
             self.check_bg.set_active(0)
-        self.check_bg.active = new
+        self.check_bg.active = record and new
         self.check_bg.labels[0].set_color('black' if new else 'grey')
         delay_on = new and self.check_bg.get_status()[0]
-        self.delay_box.set_active(delay_on)
+        self.delay_box.active = record and delay_on
         self.delay_label.set_color('black' if delay_on else 'grey')
         self.delay_box.text_disp.set_color('black' if delay_on else 'grey')
 
@@ -767,6 +808,8 @@ class Viewer:
             return
         if event.key == 'm':
             self.toggle_median()
+        elif event.key == 'b':
+            self.toggle_bgsub()
         elif event.key == ' ' and self.btn_play is not None:
             self.toggle_play()
 
