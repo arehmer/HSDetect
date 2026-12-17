@@ -55,10 +55,11 @@ class Pipeline:
             res = self.engine.process({'frame': frame, 'idx': idx})
             return res['frame_pre'], res['detections']
         res = self.engine(frame, idx)
-        boxes = res[self.engine.engine_names[-1]]
+        last = self.engine.engine_names[-1]
+        boxes = res[last]
         if boxes is not None and 'pose_score' in boxes:
-            # pose_score is P(lying) - threshold
-            threshold = self.engine.get_engine('PatchPoseClassifier').threshold
+            # pose_score is P(lying) - threshold of the classifier
+            threshold = self.engine.get_engine(last).threshold
             boxes = boxes.assign(pose_prob=boxes['pose_score'] + threshold)
         return frame, boxes
 

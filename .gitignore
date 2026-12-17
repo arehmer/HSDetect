@@ -182,3 +182,5 @@ cython_debug/
 
 uv.lock
 *.onnx
+
+RecordedVideos/

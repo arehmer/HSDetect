@@ -69,6 +69,26 @@ uv run run_live.py --model my_pipeline --udp 192.168.240.80
 `--model` is a folder with a parameter file. The resolution of the sensor
 must match the one the pipeline was made for. Press `q` or `Esc` to stop.
 
+## Viewer
+
+`run_viewer.py` shows a live sensor or a recorded `.h5` file with the
+results of a pipeline (matplotlib window):
+
+```
+uv run run_viewer.py --usb [SERIAL] [--model my_pipeline]
+uv run run_viewer.py --udp [IP] [--model my_pipeline]
+uv run run_viewer.py --file video.h5 [--model my_pipeline]
+```
+
+`--udp` without an IP uses the only device answering a broadcast; if several
+answer, they are listed. Live, a switch changes between **Stream** (frames
+only), **Pipeline** (the pipeline runs) and **Record**: Start / Stop record
+parts of one video, Save closes its `.h5` in `RecordedVideos/` (or `--out`). With
+**Background** a new video begins with 30 background frames; **Delay**
+waits before the background starts. For a pipeline with a background,
+**Restart** rebuilds it after its own delay. A file is played back at the
+frame rate of its recording. Further controls: top of `viewer/app.py`.
+
 ## Examples
 
 `ExamplePipelines` contains example parameter files: HSv01 tracking (32x32)
