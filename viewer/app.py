@@ -28,6 +28,7 @@ from matplotlib.path import Path
 from matplotlib.ticker import MaxNLocator
 from matplotlib.widgets import Button, CheckButtons, RadioButtons, TextBox
 
+from viewer.pipeline import box_style
 from viewer.recorder import BACKGROUND_FRAMES
 from viewer.sources import DeviceLost
 
@@ -88,7 +89,7 @@ def text_color(im, value) -> str:
 
 
 def has_background(pipeline) -> bool:
-    """The pipeline (run_live.Pipeline) has a background engine."""
+    """The pipeline (pipeline.Pipeline) has a background engine."""
     def names(value):
         if isinstance(value, dict):
             yield value.get('name')
@@ -125,7 +126,7 @@ def detection_mask(shape: tuple, array_type=None, sensor_type=None):
 class Viewer:
     """
     source is a started sources.LiveSource or a sources.FileSource;
-    pipeline a run_live.Pipeline, which make_pipeline() builds anew to
+    pipeline a pipeline.Pipeline, which make_pipeline() builds anew to
     reset it. Both None without a model.
     """
 
@@ -511,8 +512,6 @@ class Viewer:
         self.cbar.set_ticks(ticks[inside], labels=np.array(labels)[inside])
 
     def _draw_boxes(self, boxes):
-        from run_live import box_style
-
         for artist in self.box_artists:
             artist.remove()
         self.box_artists = []

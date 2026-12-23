@@ -19,8 +19,8 @@ from pathlib import Path
 
 from hspy.tparray import TPArray
 
-from run_live import Pipeline
 from viewer.app import Viewer
+from viewer.pipeline import Pipeline
 from viewer.sources import FileSource, open_udp, open_usb
 
 HERE = Path(__file__).resolve().parent

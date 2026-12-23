@@ -55,20 +55,6 @@ save_engine_params(pipeline.save(), 'my_pipeline/params_copy.json')
 
 Paths in a parameter file (e.g. ONNX models) are relative to the file.
 
-## Live view
-
-`run_live.py` shows the stream of a sensor with the results of a pipeline:
-
-```
-uv run run_live.py --usb                                     # stream only
-uv run run_live.py --model my_pipeline --usb                 # first USB device
-uv run run_live.py --model my_pipeline --usb ABC123          # USB serial number
-uv run run_live.py --model my_pipeline --udp 192.168.240.80
-```
-
-`--model` is a folder with a parameter file. The resolution of the sensor
-must match the one the pipeline was made for. Press `q` or `Esc` to stop.
-
 ## Viewer
 
 `run_viewer.py` shows a live sensor or a recorded `.h5` file with the
@@ -79,6 +65,9 @@ uv run run_viewer.py --usb [SERIAL] [--model my_pipeline]
 uv run run_viewer.py --udp [IP] [--model my_pipeline]
 uv run run_viewer.py --file video.h5 [--model my_pipeline]
 ```
+
+`--model` is a folder with a parameter file. The resolution of the sensor
+must match the one the pipeline was made for.
 
 `--udp` without an IP uses the only device answering a broadcast; if several
 answer, they are listed. Live, a switch changes between **Stream** (frames
