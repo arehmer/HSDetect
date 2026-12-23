@@ -15,6 +15,7 @@ from hsdetect.netinput import (estimate_scene_level,
                               subtract_scene_level)
 
 from hsdetect import Engine
+from hsdetect.cv.boxes import box_coords
 
 IS_ENGINE_MODULE = True
 
@@ -345,8 +346,7 @@ class BackgroundSub(PreprocEngine):
         frame : dict
             Raw current frame (NOT background-subtracted) under 'frame',
             dtype uint16, shape (h, w), e.g. the output of ZeroCorners.
-        boxes : pandas.DataFrame (xtl/ytl/xbr/ybr columns) or
-                     list of (xtl, ytl, xbr, ybr) tuples
+        boxes : pandas.DataFrame (xtl/ytl/xbr/ybr columns)
             Detections or ground-truth boxes for this frame, used to
             exclude foreground pixels from the background update. None
             means no boxes.
@@ -365,8 +365,7 @@ class BackgroundSub(PreprocEngine):
 
         # ---- 2a. Build the detection mask (255 = overlaps a detection) ----
         det_mask = np.zeros((h, w), dtype=np.uint8)
-        for idx, detection in ([] if boxes is None else boxes.iterrows()):
-            xtl, ytl, xbr, ybr = detection[['xtl','ytl','xbr','ybr']]
+        for xtl, ytl, xbr, ybr in ([] if boxes is None else box_coords(boxes).tolist()):
             # Clipping
             xtl_c = max(0, int(xtl) - self.box_pad)
             ytl_c = max(0, int(ytl) - self.box_pad)

@@ -194,16 +194,11 @@ class YOLO_EnDecode_Engine(Engine):
         cell, anchor_idx = np.divmod(rows, n_anchors)
         cell_y, cell_x = np.divmod(cell, grid_w)
 
-        df = pd.DataFrame(boxes, columns = ['xtl', 'ytl', 'xbr', 'ybr'],
-                          index = pd.Index(range(len(rows)), name = 'id'))
-        df['w'] = df['xbr'] - df['xtl']
-        df['h'] = df['ybr'] - df['ytl']
-        df['conf'] = det[:, 4]
-        for i in range(self.yolo_n_classes):
-            df[f'class_{i}'] = det[:, 5 + i]
-        df['cell_y'], df['cell_x'], df['anchor_idx'] = cell_y, cell_x, anchor_idx
-
-        return df[self._columns()]
+        # Values in the order of _columns()
+        values = [*boxes.T, boxes[:, 2] - boxes[:, 0], boxes[:, 3] - boxes[:, 1],
+                  *det[:, 4:].T, cell_y, cell_x, anchor_idx]
+        return pd.DataFrame(dict(zip(self._columns(), values)),
+                            index = pd.RangeIndex(len(rows), name = 'id'))
 
     def save(self):
         return {'name': self.name,

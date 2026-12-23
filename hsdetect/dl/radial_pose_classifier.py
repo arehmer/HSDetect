@@ -21,12 +21,14 @@ Results are added as columns, as by PatchPoseClassifier:
 In an InferenceEngine its inputs are the boxes and the output of
 BackgroundSub (frame - background).
 """
+import math
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from hsdetect import Engine
+from hsdetect.cv.boxes import box_coords
 
 IS_ENGINE_MODULE = True
 
@@ -41,10 +43,11 @@ def build_radial_pose_classifier_engine(**kwargs):
     raise TypeError(f'Unknown radial pose classifier {name}!')
 
 
-def box_features(boxes: pd.DataFrame, names: list, centre: tuple) -> np.ndarray:
+def box_features(coords: np.ndarray, names: list, centre: tuple) -> np.ndarray:
     """
-    (N, len(names)) box geometry, w = xbr - xtl, h = ybr - ytl, box centre
-    (cx, cy), offset (dx, dy) from the frame centre:
+    (N, len(names)) box geometry of (N, 4) boxes xtl, ytl, xbr, ybr.
+    w = xbr - xtl, h = ybr - ytl, box centre (cx, cy), offset (dx, dy) from
+    the frame centre:
         d              distance from the frame centre
         area           w * h
         ratio          w / h;  ratio_log: log(w / h)
@@ -52,10 +55,10 @@ def box_features(boxes: pd.DataFrame, names: list, centre: tuple) -> np.ndarray:
         cos2phi        (dx^2 - dy^2) / (dx^2 + dy^2), 0 at the centre
         radial_align   ratio_log * cos2phi
     """
-    w = (boxes['xbr'] - boxes['xtl']).to_numpy(float)
-    h = (boxes['ybr'] - boxes['ytl']).to_numpy(float)
-    dx = (boxes['xtl'] + boxes['xbr']).to_numpy(float) / 2 - centre[0]
-    dy = (boxes['ytl'] + boxes['ybr']).to_numpy(float) / 2 - centre[1]
+    xtl, ytl, xbr, ybr = coords.T
+    w, h = xbr - xtl, ybr - ytl
+    dx = (xtl + xbr) / 2 - centre[0]
+    dy = (ytl + ybr) / 2 - centre[1]
     long_side, short_side = np.maximum(w, h), np.minimum(w, h)
     r2 = dx ** 2 + dy ** 2
     cos2phi = np.where(r2 > 0, (dx ** 2 - dy ** 2) / np.where(r2 > 0, r2, 1), 0.0)
@@ -65,7 +68,7 @@ def box_features(boxes: pd.DataFrame, names: list, centre: tuple) -> np.ndarray:
               'ratio_normlog': np.log(long_side / short_side),
               'cos2phi': cos2phi, 'radial_align': np.log(w / h) * cos2phi}
     return np.stack([values[n] for n in names], axis=1) if len(names) \
-        else np.zeros((len(boxes), 0))
+        else np.zeros((len(coords), 0))
 
 
 def sample_rotated(patches: np.ndarray, centres: np.ndarray, alpha: np.ndarray,
@@ -134,21 +137,21 @@ class RadialPoseNet(Engine):
             raise ValueError(f'{model_file} has the inputs {names}, expected {expected}')
         self._model_file = Path(model_file).as_posix()
 
-    def patches(self, frame: np.ndarray, boxes: pd.DataFrame):
+    def patches(self, frame: np.ndarray, coords: np.ndarray):
         """Patches (n, P, P) of the classified boxes, their top left corners
-        (n, 2) and a boolean mask (len(boxes),) of them, P = max_box_side."""
+        (n, 2) and a boolean mask (N,) of them, P = max_box_side. coords:
+        (N, 4) boxes xtl, ytl, xbr, ybr."""
         size = self.max_box_side
         h, w = frame.shape[:2]
         if size > min(h, w):
             raise ValueError(f'max_box_side {size} is larger than the frame {frame.shape}.')
-        coords = boxes[['xtl', 'ytl', 'xbr', 'ybr']].to_numpy(np.float64)
-        valid = np.zeros(len(boxes), bool)
+        valid = np.zeros(len(coords), bool)
         patches, corners = [], []
-        for k, (xtl, ytl, xbr, ybr) in enumerate(coords):
-            if not np.all(np.isfinite((xtl, ytl, xbr, ybr))) or xbr <= xtl or ybr <= ytl:
+        for k, (xtl, ytl, xbr, ybr) in enumerate(coords.tolist()):
+            if not all(map(math.isfinite, (xtl, ytl, xbr, ybr))) or xbr <= xtl or ybr <= ytl:
                 continue
-            x0, y0 = max(int(np.floor(xtl)), 0), max(int(np.floor(ytl)), 0)
-            x1, y1 = min(int(np.ceil(xbr)), w), min(int(np.ceil(ybr)), h)
+            x0, y0 = max(math.floor(xtl), 0), max(math.floor(ytl), 0)
+            x1, y1 = min(math.ceil(xbr), w), min(math.ceil(ybr), h)
             if x1 <= x0 or y1 <= y0 or max(x1 - x0, y1 - y0) > size:
                 continue
             px = min(max((x0 + x1) // 2 - size // 2, 0), w - size)
@@ -160,12 +163,11 @@ class RadialPoseNet(Engine):
             return np.zeros((0, size, size), np.float32), np.zeros((0, 2)), valid
         return np.stack(patches), np.asarray(corners, float), valid
 
-    def net_inputs(self, frame: np.ndarray, boxes: pd.DataFrame) -> tuple:
+    def net_inputs(self, frame: np.ndarray, coords: np.ndarray) -> tuple:
         """Model inputs {name: array} of the classified boxes and their mask."""
-        patches, corners, valid = self.patches(frame, boxes)
-        sel = boxes[valid]
-        cx = ((sel['xtl'] + sel['xbr']) / 2).to_numpy(float)
-        cy = ((sel['ytl'] + sel['ybr']) / 2).to_numpy(float)
+        patches, corners, valid = self.patches(frame, coords)
+        sel = coords[valid]
+        cx, cy = (sel[:, 0] + sel[:, 2]) / 2, (sel[:, 1] + sel[:, 3]) / 2
         centres = np.stack([cx, cy], axis=1) - corners
         if self.rotate:
             alpha = np.arctan2(cy - self.frame_centre[1], cx - self.frame_centre[0]) + np.pi / 2
@@ -177,10 +179,12 @@ class RadialPoseNet(Engine):
                                                 self.frame_centre).astype(np.float32)
         return feed, valid
 
-    def probabilities(self, frame: np.ndarray, boxes: pd.DataFrame):
+    def probabilities(self, frame: np.ndarray, coords: np.ndarray):
         """P(lying) per box (NaN if not classified) and the mask of the classified ones."""
-        feed, valid = self.net_inputs(frame, boxes)
-        prob = np.full(len(boxes), np.nan)
+        prob = np.full(len(coords), np.nan)
+        if not len(coords):
+            return prob, np.zeros(0, bool)
+        feed, valid = self.net_inputs(frame, coords)
         if valid.any():
             prob[valid] = self._session.run(None, feed)[0].ravel()
         return prob, valid
@@ -188,7 +192,7 @@ class RadialPoseNet(Engine):
     def classify(self, frame: np.ndarray, boxes: pd.DataFrame) -> pd.DataFrame:
         """Copy of boxes with pose_score and pose_label (see module doc)."""
         boxes = boxes.copy()
-        prob, valid = self.probabilities(frame, boxes)
+        prob, valid = self.probabilities(frame, box_coords(boxes))
         boxes['pose_score'] = prob - self.threshold
         boxes['pose_label'] = np.where(valid, (prob >= self.threshold).astype(int), -1)
         return boxes

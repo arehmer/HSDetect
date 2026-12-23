@@ -32,6 +32,7 @@ import pandas as pd
 from scipy import ndimage
 
 from hsdetect import Engine
+from hsdetect.cv.boxes import box_coords
 from hsdetect.dl.radial_pose_classifier import FEATURES as BOX_FEATURES, box_features
 
 IS_ENGINE_MODULE = True
@@ -198,7 +199,7 @@ class SklearnPoseClassifier(Engine):
         sel = boxes[valid]
         box_names = [f for f in self.features if f in BOX_FEATURES]
         patch_names = [f for f in self.features if f in PATCH_FEATURES]
-        columns = dict(zip(box_names, box_features(sel, box_names, self.frame_centre).T))
+        columns = dict(zip(box_names, box_features(box_coords(sel), box_names, self.frame_centre).T))
         columns.update(zip(patch_names, patch_features(
             sel, patches, corners, patch_names, self.frame_centre, self.ring,
             self.warm_dk).T))

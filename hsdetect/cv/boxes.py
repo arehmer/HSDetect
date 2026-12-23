@@ -72,6 +72,12 @@ def to_track_frame(df: pd.DataFrame | pd.Series | None = None) -> pd.DataFrame:
     return _to_schema(df, TRACK_COLUMNS, TRACK_DEFAULTS)
 
 
+def box_coords(boxes: pd.DataFrame) -> np.ndarray:
+    """(n, 4) float64 array xtl, ytl, xbr, ybr of a box DataFrame."""
+    return np.stack([boxes[c].to_numpy(np.float64)
+                     for c in ('xtl', 'ytl', 'xbr', 'ybr')], axis=1)
+
+
 def box_IoU(boxes1: np.ndarray, boxes2: np.ndarray) -> np.ndarray:
     """
     Pairwise IoU of boxes given as (n, 4) arrays xtl, ytl, xbr, ybr, where
